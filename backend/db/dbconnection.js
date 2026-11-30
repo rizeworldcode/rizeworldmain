@@ -32,7 +32,7 @@ mongoose.connection.on("reconnected", () => {
 
 exports.connectDB = async () => {
   try {
-    const conn = await mongoose.connect(process.env.Mongo_URI, poolOptions);
+    const conn = await mongoose.connect(process.env.MONGO_URI, poolOptions);
     return conn;
   } catch (error) {
     console.error("✗ Database initial connection failed:", error.message);
