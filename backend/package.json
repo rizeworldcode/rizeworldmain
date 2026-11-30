@@ -41,7 +41,6 @@
     "mongodb": "^6.7.0",
     "mongoose": "^8.4.0",
     "multer": "^1.4.5-lts.1",
-    "newman": "^5.3.2",
     "node-cron": "^4.4.1",
     "node-geocoder": "^4.4.1",
     "node-schedule": "^2.1.1",
