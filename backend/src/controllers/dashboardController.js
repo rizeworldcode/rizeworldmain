@@ -37,9 +37,10 @@ exports.getDashboardStats = async (req, res) => {
       todayEnd.setDate(todayEnd.getDate() + 1);
 
       // Execute all independent database queries in parallel
+      // Slice work to only recent 5 entries to avoid transferring megabytes of multi-year tasks
       const [totalClients, activeStaff, transactionTotals] = await Promise.all([
         Client.countDocuments(),
-        Staff.find({ isRemoved: { $ne: true } }).select('work').lean(),
+        Staff.find({ isRemoved: { $ne: true } }).select({ work: { $slice: -5 } }).lean(),
         Transaction.aggregate([
           {
             $group: {

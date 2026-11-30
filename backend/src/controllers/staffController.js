@@ -601,8 +601,10 @@ exports.getAllStaff = async (req, res) => {
 
     const staffWithCounts = await cache.fetchOrCompute(cacheKey, async () => {
       // Exclude heavy multi-year embedded arrays and documents to prune response size
+      // Slice work to only recent 5 entries to avoid transferring years of daily tasks
       const staff = await Staff.find({ isRemoved: { $ne: true } })
         .select('-attendance -satisfactionHistory -commentHistory -documents')
+        .slice('work', -5)
         .sort({ createdAt: -1 })
         .lean();
       
@@ -707,18 +709,26 @@ exports.verifySalaryPassword = async (req, res) => {
 // Get salary sheet (all active staff base salaries + payout data)
 exports.getSalarySheet = async (req, res) => {
   try {
-    const staff = await Staff.find({ isRemoved: { $ne: true } })
-      .select('name employeeId department role jobType monthlySalary joiningDate clock attendance leaves createdAt salaryRevisions salaryHistory advances salaryCalculationType exemptClockInOut salaryStatus')
-      .sort({ department: 1, name: 1 })
-      .lean();
+    const cacheKey = 'staff:salary-sheet';
 
-    const totalPayroll = staff.reduce((sum, s) => sum + (s.monthlySalary || 0), 0);
+    const result = await cache.fetchOrCompute(cacheKey, async () => {
+      const staff = await Staff.find({ isRemoved: { $ne: true } })
+        .select('name employeeId department role jobType monthlySalary joiningDate clock attendance leaves createdAt salaryRevisions salaryHistory advances salaryCalculationType exemptClockInOut salaryStatus')
+        .sort({ department: 1, name: 1 })
+        .lean();
+
+      const totalPayroll = staff.reduce((sum, s) => sum + (s.monthlySalary || 0), 0);
+
+      return {
+        count: staff.length,
+        totalPayroll,
+        data: staff
+      };
+    }, 60);
 
     res.status(200).json({
       success: true,
-      count: staff.length,
-      totalPayroll,
-      data: staff
+      ...result
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
