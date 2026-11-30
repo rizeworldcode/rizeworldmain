@@ -91,7 +91,8 @@ const ipMatchesRule = (ip, rule) => {
  *   OFFICE_WIFI_IPS=2409:4090:a032:1c00::/64,192.168.10.0/24
  */
 const getAllowedRules = () => {
-  const envRules = (process.env.OFFICE_WIFI_IPS || '')
+  const rawEnv = process.env.OFFICE_WIFI_IPS || process.env.OFFICE_WIFI_IP || '';
+  const envRules = rawEnv
     .split(',')
     .map((r) => r.trim().toLowerCase())
     .filter(Boolean);

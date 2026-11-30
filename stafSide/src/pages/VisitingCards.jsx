@@ -39,7 +39,7 @@ export default function VisitingCards({ onBack }) {
     const isLocal = h === 'localhost' || h === '127.0.0.1' || h.startsWith('192.168.') || h.startsWith('10.') || h.endsWith('.local');
     const base = isLocal
       ? `http://${h}:45000/api`
-      : 'https://rizeworldmain-jd14.onrender.com/api';
+      : 'https://backend.rizeworld.in/api';
     return `${base}${endpoint}`;
   };
 
@@ -76,7 +76,7 @@ export default function VisitingCards({ onBack }) {
     const isLocal = h === 'localhost' || h === '127.0.0.1' || h.startsWith('192.168.') || h.startsWith('10.') || h.endsWith('.local');
     const baseUrl = isLocal
       ? `http://${h}:45000`
-      : 'https://rizeworldmain-jd14.onrender.com';
+      : 'https://backend.rizeworld.in';
     const photoPath = photoUrl.startsWith('/') ? photoUrl.slice(1) : photoUrl;
     return `${baseUrl}/public-file?path=${photoPath}`;
   };

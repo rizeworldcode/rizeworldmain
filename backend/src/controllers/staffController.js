@@ -79,7 +79,7 @@ const getExpectedOriginsAndRpID = (req) => {
     'http://www.rizeworld.in',
     'https://rizeworldinstitute.in',
     'https://www.rizeworldinstitute.in',
-    'https://rizeworldmain-jd14.onrender.com',
+    'https://backend.rizeworld.in',
     'http://localhost:5175',
     'http://localhost:5173',
     'http://localhost:3000',
@@ -110,7 +110,7 @@ const getExpectedOriginsAndRpID = (req) => {
     'localhost',
     '127.0.0.1',
     'rizeworldinstitute.in',
-    'rizeworldmain-jd14.onrender.com'
+    'backend.rizeworld.in'
   ]));
 
   return { expectedOrigin: origins, expectedRPID: rpIDs, rpID };
@@ -966,7 +966,7 @@ exports.getStaffById = async (req, res) => {
 
     let reportingPersonName = '-';
     if (staff.reportingPerson && staff.reportingPerson.length > 0) {
-      const managers = await Staff.find({ employeeId: { $in: staff.reportingPerson } });
+      const managers = await Staff.find({ employeeId: { $in: staff.reportingPerson } }).select('name').lean();
       if (managers && managers.length > 0) {
         reportingPersonName = managers.map(m => m.name).join(', ');
       }

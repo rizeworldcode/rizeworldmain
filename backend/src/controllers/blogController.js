@@ -152,7 +152,16 @@ exports.getAllBlogs = async (req, res) => {
       ];
     }
 
-    const blogs = await Blog.find(query).sort({ createdAt: -1 }).populate('authorId', 'name role department profilePic').lean();
+    const cache = require('../utils/cache');
+    const cacheKey = `blogs:all:${category || 'all'}:${status || 'all'}:${search || 'none'}`;
+
+    const blogs = await cache.fetchOrCompute(cacheKey, async () => {
+      return await Blog.find(query)
+        .select('-content')
+        .sort({ createdAt: -1 })
+        .populate('authorId', 'name role department profilePic')
+        .lean();
+    }, 60);
 
     return res.status(200).json({
       success: true,
