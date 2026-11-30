@@ -164,9 +164,14 @@ app.use('/api/company-leads', companyLeadRoutes);
 // Dynamic Sitemap route for blogs
 const { updateBlogSitemap } = require('./src/utils/sitemapGenerator');
 app.get('/sitemap-blogs.xml', async (req, res) => {
-  const xml = await updateBlogSitemap();
-  res.header('Content-Type', 'application/xml');
-  res.status(200).send(xml);
+  try {
+    const xml = await updateBlogSitemap(false);
+    res.header('Content-Type', 'application/xml');
+    res.header('Cache-Control', 'public, max-age=3600');
+    return res.status(200).send(xml);
+  } catch (err) {
+    return res.status(500).send('Error generating sitemap');
+  }
 });
 
 app.get('/sitemap.xml', (req, res) => {
@@ -332,24 +337,20 @@ io.on('connection', (socket) => {
 app.set('views', path.join(__dirname, 'src/views'));
 app.set('view engine', 'ejs');
 
-// Connect to database and then start server
-const startServer = async () => {
-  try {
-    await connectDB();
-    
-    // Initialize cron jobs
+// Start server immediately to satisfy LiteSpeed / Hostinger 3s listen requirement
+const PORT = process.env.PORT || 45000;
+server.listen(PORT, () => {
+  console.log(`Server is running on http://localhost:${PORT}`);
+});
+
+// Connect to database and then initialize cron jobs
+connectDB()
+  .then(() => {
     const { initCronJobs } = require('./src/utils/cronJobs');
     initCronJobs();
-
-    const PORT = process.env.PORT || 45000;
-    server.listen(PORT, () => {
-      console.log(`Server is running on http://localhost:${PORT}`);
-    });
-  } catch (err) {
-    console.error('Failed to start server:', err);
-  }
-};
-
-startServer();
+  })
+  .catch((err) => {
+    console.error('Failed to connect to database:', err);
+  });
 
 module.exports = { app, server };

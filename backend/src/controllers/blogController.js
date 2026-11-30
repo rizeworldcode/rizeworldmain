@@ -117,7 +117,7 @@ exports.createBlog = async (req, res) => {
     });
 
     // Automatically update sitemap-blogs.xml
-    await updateBlogSitemap();
+    await updateBlogSitemap(true);
 
     return res.status(201).json({
       success: true,
@@ -251,7 +251,7 @@ exports.updateBlog = async (req, res) => {
     await blog.save();
 
     // Automatically update sitemap-blogs.xml
-    await updateBlogSitemap();
+    await updateBlogSitemap(true);
 
     return res.status(200).json({
       success: true,
@@ -275,7 +275,7 @@ exports.deleteBlog = async (req, res) => {
     }
 
     // Automatically update sitemap-blogs.xml
-    await updateBlogSitemap();
+    await updateBlogSitemap(true);
 
     return res.status(200).json({
       success: true,

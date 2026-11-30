@@ -2,9 +2,22 @@ const fs = require('fs');
 const path = require('path');
 const Blog = require('../models/Blog');
 
-const updateBlogSitemap = async () => {
+let cachedXml = null;
+let lastCacheTime = 0;
+const CACHE_DURATION_MS = 60 * 60 * 1000; // 1 hour memory cache
+
+const updateBlogSitemap = async (force = false) => {
+  const now = Date.now();
+  if (!force && cachedXml && (now - lastCacheTime < CACHE_DURATION_MS)) {
+    return cachedXml;
+  }
+
   try {
-    const blogs = await Blog.find({ status: 'Published' }).sort({ createdAt: -1 });
+    // Only query slug and updatedAt with lean() to be super fast and lightweight
+    const blogs = await Blog.find({ status: 'Published' })
+      .select('slug updatedAt')
+      .sort({ createdAt: -1 })
+      .lean();
 
     const staticBlogs = [
       'is-ai-changing-seo-forever-in-2026-rizeworld',
@@ -56,14 +69,17 @@ const updateBlogSitemap = async () => {
 
     const xmlContent = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}</urlset>\n`;
 
+    // Update in-memory cache
+    cachedXml = xmlContent;
+    lastCacheTime = now;
+
+    // Optional: write to local files if writable, without blocking or crashing
     const targetPaths = [
       path.resolve(__dirname, '../../../rize digital/public/sitemap-blogs.xml'),
       path.resolve(__dirname, '../../../rize digital/dist/sitemap-blogs.xml'),
       path.resolve(__dirname, '../../public/sitemap-blogs.xml'),
       path.resolve(__dirname, '../public/sitemap-blogs.xml'),
-      path.resolve(process.cwd(), 'public/sitemap-blogs.xml'),
-      path.resolve(process.cwd(), '../rize digital/public/sitemap-blogs.xml'),
-      path.resolve(process.cwd(), '../rize digital/dist/sitemap-blogs.xml')
+      path.resolve(process.cwd(), 'public/sitemap-blogs.xml')
     ];
 
     for (const targetPath of targetPaths) {
@@ -73,25 +89,14 @@ const updateBlogSitemap = async () => {
           fs.writeFileSync(targetPath, xmlContent, 'utf8');
         }
       } catch (e) {
-        // Silently skip paths that do not exist in the current runtime environment
+        // Silently skip paths that do not exist or are read-only
       }
-    }
-
-    // Ping the live frontend web server to refresh its disk cache immediately
-    try {
-      const axios = require('axios');
-      axios.get('https://rizeworld.in/sitemap-blogs.php?refresh=1', {
-        timeout: 4000,
-        headers: { 'User-Agent': 'RizeWorld-Backend/1.0' }
-      }).catch(() => {});
-    } catch (_) {
-      // Non-blocking ping
     }
 
     return xmlContent;
   } catch (error) {
     console.error('Error updating blog sitemap:', error);
-    return null;
+    return cachedXml || null;
   }
 };
 

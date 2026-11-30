@@ -10,7 +10,7 @@ error_reporting(0);
 $cacheFile = __DIR__ . '/sitemap-blogs.xml';
 $indexFile = __DIR__ . '/sitemap.xml';
 $remoteUrl = 'https://backend.rizeworld.in/sitemap-blogs.xml';
-$cacheDuration = 1800; // 30 minutes cache
+$cacheDuration = 3600; // 1 hour cache
 
 $forceRefresh = isset($_GET['refresh']);
 $now = time();
@@ -19,15 +19,15 @@ $fileAge = file_exists($cacheFile) ? ($now - filemtime($cacheFile)) : 999999;
 $xmlContent = '';
 $fetched = false;
 
-// Check if we need to refresh from backend
-if ($forceRefresh || !file_exists($cacheFile) || $fileAge > $cacheDuration || filesize($cacheFile) < 100) {
-    // Method 1: cURL (preferred for timeout control)
+// Refresh from backend only if cache is missing/expired, or forced with at least 60s cooldown
+if (($forceRefresh && $fileAge > 60) || !file_exists($cacheFile) || $fileAge > $cacheDuration || filesize($cacheFile) < 100) {
+    // Method 1: cURL (fast timeout to prevent blocking server)
     if (function_exists('curl_init')) {
         $ch = curl_init();
         curl_setopt($ch, CURLOPT_URL, $remoteUrl);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 8);
-        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 3);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 2);
         curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
         curl_setopt($ch, CURLOPT_USERAGENT, 'RizeWorld-SitemapSync/1.0');
         curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
@@ -45,7 +45,7 @@ if ($forceRefresh || !file_exists($cacheFile) || $fileAge > $cacheDuration || fi
     if (!$fetched && ini_get('allow_url_fopen')) {
         $ctx = stream_context_create([
             'http' => [
-                'timeout' => 8,
+                'timeout' => 3,
                 'header' => "User-Agent: RizeWorld-SitemapSync/1.0\r\n"
             ]
         ]);
