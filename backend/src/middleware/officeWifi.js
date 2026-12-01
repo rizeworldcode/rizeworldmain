@@ -1,9 +1,12 @@
 /**
- * Middleware to restrict clock-in/clock-out to office WiFi IPs.
+ * Middleware to restrict clock-in/clock-out to office WiFi IPs (IPv4 & IPv6).
  *
- * Set environment variables:
+ * Set environment variables (supports any combination):
  *   OFFICE_WIFI_IPS   — comma-separated exact IPs or CIDR/prefix ranges
- *                       Example: "192.168.1.0/24,2409:4090:a032:1c00::/64"
+ *                       Example: "49.36.240.207,2409:4090:a032:1c11::/64"
+ *   OFFICE_WIFI_IP    — single or comma-separated IPs/CIDRs
+ *   OFFICE_WIFI_IPV4  — optional IPv4 address(es)/CIDR(s)
+ *   OFFICE_WIFI_IPV6  — optional IPv6 address(es)/prefix(es)
  *   NODE_ENV          — set to "development" to skip the check locally
  */
 
@@ -14,6 +17,7 @@
 /**
  * Normalize a raw IP string:
  *  - Takes the first IP in an x-forwarded-for chain
+ *  - Strips surrounding quotes
  *  - Strips IPv6 zone IDs (%eth0)
  *  - Unwraps bracket notation ([::1] -> ::1)
  *  - Strips IPv4-mapped prefix (::ffff:1.2.3.4 -> 1.2.3.4)
@@ -21,12 +25,26 @@
  */
 const normalizeIp = (ip) => {
   if (!ip) return '';
-  let clean = ip.split(',')[0].trim();
+  let clean = String(ip).split(',')[0].trim().replace(/^["']|["']$/g, '').trim();
   if (clean.startsWith('[') && clean.endsWith(']')) clean = clean.slice(1, -1);
-  clean = clean.split('%')[0].trim();
-  if (clean.startsWith('::ffff:')) clean = clean.slice(7);
-  return clean.toLowerCase();
+  clean = clean.split('%')[0].trim().toLowerCase();
+  if (clean.startsWith('::ffff:')) {
+    const mapped = clean.slice(7);
+    if (/^(\d{1,3}\.){3}\d{1,3}$/.test(mapped)) {
+      clean = mapped;
+    }
+  }
+  return clean;
 };
+
+const isIpv4 = (ip) => {
+  if (typeof ip !== 'string') return false;
+  const parts = ip.split('.');
+  if (parts.length !== 4) return false;
+  return parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) >= 0 && Number(p) <= 255);
+};
+
+const isIpv6 = (ip) => typeof ip === 'string' && ip.includes(':');
 
 /**
  * Convert an IPv4 address string to a 32-bit unsigned integer.
@@ -38,8 +56,14 @@ const ipv4ToInt = (ip) =>
  * Check whether an IPv4 address falls inside a CIDR block (e.g. 192.168.1.0/24).
  */
 const ipv4InCidr = (ip, cidr) => {
-  const [base, bits] = cidr.split('/');
-  const mask = bits ? (~0 << (32 - parseInt(bits, 10))) >>> 0 : 0xffffffff;
+  if (!isIpv4(ip)) return false;
+  const [rawBase, bitsStr] = cidr.split('/');
+  const base = normalizeIp(rawBase);
+  if (!isIpv4(base)) return false;
+  const prefixLen = bitsStr !== undefined ? parseInt(bitsStr, 10) : 32;
+  if (Number.isNaN(prefixLen) || prefixLen < 0 || prefixLen > 32) return false;
+  if (prefixLen === 0) return true;
+  const mask = (~0 << (32 - prefixLen)) >>> 0;
   return (ipv4ToInt(ip) & mask) === (ipv4ToInt(base) & mask);
 };
 
@@ -49,34 +73,72 @@ const ipv4InCidr = (ip, cidr) => {
  */
 const expandIpv6 = (ip) => {
   const halves = ip.split('::');
+  if (halves.length > 2) return '';
   const left  = halves[0] ? halves[0].split(':') : [];
   const right = halves[1] ? halves[1].split(':') : [];
   const missing = 8 - left.length - right.length;
-  const middle = Array(Math.max(0, missing)).fill('0000');
+  if (missing < 0) return '';
+  const middle = Array(missing).fill('0000');
   return [...left, ...middle, ...right].map((g) => g.padStart(4, '0')).join('');
 };
 
 /**
- * Check whether an IPv6 address falls inside a prefix (e.g. 2409:4090:a032:1c00::/64).
+ * Convert an expanded 32-hex-char IPv6 address into a 128-bit BigInt.
+ */
+const ipv6ToBigInt = (ip) => {
+  const expanded = expandIpv6(ip);
+  if (expanded.length !== 32 || !/^[0-9a-f]{32}$/.test(expanded)) return null;
+  return BigInt('0x' + expanded);
+};
+
+/**
+ * Check whether an IPv6 address falls inside a prefix (e.g. 2409:4090:a032:1c11::/64).
  */
 const ipv6InPrefix = (ip, prefix) => {
-  const [base, bits] = prefix.split('/');
-  const prefixLen = bits ? parseInt(bits, 10) : 128;
-  const hexChars = Math.ceil(prefixLen / 4);
-  return expandIpv6(ip).slice(0, hexChars) === expandIpv6(base).slice(0, hexChars);
+  if (!isIpv6(ip)) return false;
+  const [rawBase, bitsStr] = prefix.split('/');
+  const base = normalizeIp(rawBase);
+  if (!isIpv6(base)) return false;
+  const prefixLen = bitsStr !== undefined ? parseInt(bitsStr, 10) : 128;
+  if (Number.isNaN(prefixLen) || prefixLen < 0 || prefixLen > 128) return false;
+  if (prefixLen === 0) return true;
+
+  const ipVal = ipv6ToBigInt(ip);
+  const baseVal = ipv6ToBigInt(base);
+  if (ipVal === null || baseVal === null) return false;
+
+  const shift = BigInt(128 - prefixLen);
+  return (ipVal >> shift) === (baseVal >> shift);
 };
 
 /**
  * Return true if `ip` matches `rule`, where rule may be:
- *   - An exact IP            "192.168.1.5"
- *   - An IPv4 CIDR           "192.168.1.0/24"
- *   - An IPv6 prefix         "2409:4090:a032:1c00::/64"
+ *   - An exact IPv4          "49.36.240.207"
+ *   - An exact IPv6          "2409:4090:a032:1c11:944e:5076:de25:bdb9"
+ *   - An IPv4 CIDR           "49.36.240.0/24"
+ *   - An IPv6 prefix         "2409:4090:a032:1c11::/64"
  */
 const ipMatchesRule = (ip, rule) => {
-  if (rule.includes('/')) {
-    return rule.includes(':') ? ipv6InPrefix(ip, rule) : ipv4InCidr(ip, rule);
+  const normIp = normalizeIp(ip);
+  const cleanRule = String(rule || '').trim().replace(/^["']|["']$/g, '').trim().toLowerCase();
+  if (!normIp || !cleanRule) return false;
+
+  if (cleanRule.includes('/')) {
+    return cleanRule.includes(':') ? ipv6InPrefix(normIp, cleanRule) : ipv4InCidr(normIp, cleanRule);
   }
-  return ip === normalizeIp(rule);
+
+  const normRule = normalizeIp(cleanRule);
+  if (isIpv6(normIp) && isIpv6(normRule)) {
+    const ipExpanded = expandIpv6(normIp);
+    const ruleExpanded = expandIpv6(normRule);
+    return Boolean(ipExpanded) && ipExpanded === ruleExpanded;
+  }
+
+  if (isIpv4(normIp) && isIpv4(normRule)) {
+    return normIp === normRule;
+  }
+
+  return false;
 };
 
 // ---------------------------------------------------------------------------
@@ -84,17 +146,24 @@ const ipMatchesRule = (ip, rule) => {
 // ---------------------------------------------------------------------------
 
 /**
- * Returns the list of allowed IP rules.
+ * Returns the list of allowed IP rules (IPv4 & IPv6).
  * Localhost entries are always included for dev/admin tooling.
  *
- * Add your office WiFi range to .env:
- *   OFFICE_WIFI_IPS=2409:4090:a032:1c00::/64,192.168.10.0/24
+ * Add your office WiFi IPs/ranges to .env or hosting Environment Variables:
+ *   OFFICE_WIFI_IPS=49.36.240.207,2409:4090:a032:1c11::/64
  */
 const getAllowedRules = () => {
-  const rawEnv = process.env.OFFICE_WIFI_IPS || process.env.OFFICE_WIFI_IP || '';
-  const envRules = rawEnv
-    .split(',')
-    .map((r) => r.trim().toLowerCase())
+  const envValues = [
+    process.env.OFFICE_WIFI_IPS,
+    process.env.OFFICE_WIFI_IP,
+    process.env.OFFICE_WIFI_IPV4,
+    process.env.OFFICE_WIFI_IPV6,
+  ].filter(Boolean);
+
+  const envRules = envValues
+    .join(',')
+    .split(/[,\s;]+/)
+    .map((r) => r.trim().replace(/^["']|["']$/g, '').trim().toLowerCase())
     .filter(Boolean);
 
   const localhostRules = ['::1', '127.0.0.1'];
@@ -111,12 +180,13 @@ const getAllowedRules = () => {
  */
 const extractClientIp = (req) => {
   const raw =
-    req.headers['x-forwarded-for'] ||
-    req.headers['x-real-ip']       ||
-    req.headers['x-client-ip']     ||
-    req.socket?.remoteAddress      ||
-    req.connection?.remoteAddress  ||
-    req.ip                         ||
+    req.headers['cf-connecting-ip'] ||
+    req.headers['x-forwarded-for']  ||
+    req.headers['x-real-ip']        ||
+    req.headers['x-client-ip']      ||
+    req.socket?.remoteAddress       ||
+    req.connection?.remoteAddress   ||
+    req.ip                          ||
     '';
   return normalizeIp(raw);
 };
