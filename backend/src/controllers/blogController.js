@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const cloudinary = require('../config/cloudinary');
 const { updateBlogSitemap } = require('../utils/sitemapGenerator');
+const cache = require('../utils/cache');
 
 // Helper to generate clean SEO slug strictly from title
 const generateSlug = async (title, currentBlogId = null) => {
@@ -116,7 +117,8 @@ exports.createBlog = async (req, res) => {
       status: status || 'Published'
     });
 
-    // Automatically update sitemap-blogs.xml
+    // Clear blog list cache and update sitemap-blogs.xml
+    cache.flushByPrefix('blogs:');
     await updateBlogSitemap(true);
 
     return res.status(201).json({
@@ -152,12 +154,15 @@ exports.getAllBlogs = async (req, res) => {
       ];
     }
 
-    const cache = require('../utils/cache');
-    const cacheKey = `blogs:all:${category || 'all'}:${status || 'all'}:${search || 'none'}`;
+    const includeContent = req.query.includeContent === 'true' || req.query.includeContent === '1';
+    const cacheKey = `blogs:all:${category || 'all'}:${status || 'all'}:${search || 'none'}:${includeContent ? 'full' : 'summary'}`;
 
     const blogs = await cache.fetchOrCompute(cacheKey, async () => {
-      return await Blog.find(query)
-        .select('-content')
+      const q = Blog.find(query);
+      if (!includeContent) {
+        q.select('-content');
+      }
+      return await q
         .sort({ createdAt: -1 })
         .populate('authorId', 'name role department profilePic')
         .lean();
@@ -194,9 +199,12 @@ exports.getBlogById = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Blog post not found' });
     }
 
-    // Increment views counter
-    blog.views = (blog.views || 0) + 1;
-    await blog.save();
+    // Increment views counter unless skipped (e.g. admin/staff editor preview)
+    const skipViews = req.query.skipViews === '1' || req.query.skipViews === 'true';
+    if (!skipViews) {
+      blog.views = (blog.views || 0) + 1;
+      await blog.save();
+    }
 
     return res.status(200).json({
       success: true,
@@ -250,7 +258,8 @@ exports.updateBlog = async (req, res) => {
 
     await blog.save();
 
-    // Automatically update sitemap-blogs.xml
+    // Clear blog list cache and update sitemap-blogs.xml
+    cache.flushByPrefix('blogs:');
     await updateBlogSitemap(true);
 
     return res.status(200).json({
@@ -274,7 +283,8 @@ exports.deleteBlog = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Blog post not found' });
     }
 
-    // Automatically update sitemap-blogs.xml
+    // Clear blog list cache and update sitemap-blogs.xml
+    cache.flushByPrefix('blogs:');
     await updateBlogSitemap(true);
 
     return res.status(200).json({

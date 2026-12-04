@@ -117,6 +117,10 @@ const BlogManagement = ({ onBack }) => {
   const [status, setStatus] = useState('Published');
   const [coverImage, setCoverImage] = useState('');
   const [contentHtml, setContentHtml] = useState('');
+  const [loadingBlogContent, setLoadingBlogContent] = useState(false);
+  const [blogLoadError, setBlogLoadError] = useState(false);
+  const [editorSessionKey, setEditorSessionKey] = useState(0);
+  const blogFetchRequestIdRef = useRef(0);
 
   // Selected Editor Controls
   const [currentFont, setCurrentFont] = useState('Inter, sans-serif');
@@ -179,12 +183,12 @@ const BlogManagement = ({ onBack }) => {
     return () => clearInterval(interval);
   }, [activeTab]);
 
-  // Sync editor content with contentHtml when entering editor
+  // Sync editor content with contentHtml when entering editor or loading full blog content
   useEffect(() => {
-    if (activeTab === 'editor' && editorRef.current) {
+    if (activeTab === 'editor' && editorRef.current && !loadingBlogContent) {
       editorRef.current.innerHTML = contentHtml || '<p>Start writing your blog content here...</p>';
     }
-  }, [activeTab]);
+  }, [activeTab, editorSessionKey, loadingBlogContent]);
 
   // Execute editor command preserving focus
   const executeCommand = (command, value = null) => {
@@ -1242,6 +1246,7 @@ const BlogManagement = ({ onBack }) => {
 
   // Open Editor for New Blog
   const handleCreateNew = () => {
+    blogFetchRequestIdRef.current += 1;
     setEditingId(null);
     setTitle('');
     setSubheading('');
@@ -1250,11 +1255,15 @@ const BlogManagement = ({ onBack }) => {
     setStatus('Published');
     setCoverImage('');
     setContentHtml('<p>Write your engaging blog post here...</p>');
+    setLoadingBlogContent(false);
+    setBlogLoadError(false);
+    setEditorSessionKey(prev => prev + 1);
     setActiveTab('editor');
   };
 
-  // Edit existing blog
-  const handleEditBlog = (blog) => {
+  // Load full blog (including complete HTML content) for Editing or Previewing
+  const openBlogInMode = async (blog, targetTab = 'editor') => {
+    const requestId = ++blogFetchRequestIdRef.current;
     setEditingId(blog._id);
     setTitle(blog.title || '');
     setSubheading(blog.subheading || '');
@@ -1262,13 +1271,69 @@ const BlogManagement = ({ onBack }) => {
     setTags(Array.isArray(blog.tags) ? blog.tags.join(', ') : (blog.tags || ''));
     setStatus(blog.status || 'Published');
     setCoverImage(blog.coverImage || '');
-    setContentHtml(blog.content || '');
-    setActiveTab('editor');
+    setBlogLoadError(false);
+
+    if (typeof blog.content === 'string' && blog.content.trim().length > 0) {
+      setContentHtml(blog.content);
+      setLoadingBlogContent(false);
+      setEditorSessionKey(prev => prev + 1);
+      setActiveTab(targetTab);
+      return;
+    }
+
+    // List endpoint omits `content` for performance — fetch full blog by ID
+    setContentHtml('');
+    setLoadingBlogContent(true);
+    setActiveTab(targetTab);
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/blogs/${blog._id}?skipViews=1`);
+      const data = await parseResponseJson(res);
+      if (blogFetchRequestIdRef.current !== requestId) return;
+
+      if (res.ok && data.success && data.data) {
+        const fullBlog = data.data;
+        setTitle(fullBlog.title || '');
+        setSubheading(fullBlog.subheading || '');
+        setCategory(fullBlog.category || 'General');
+        setTags(Array.isArray(fullBlog.tags) ? fullBlog.tags.join(', ') : (fullBlog.tags || ''));
+        setStatus(fullBlog.status || 'Published');
+        setCoverImage(fullBlog.coverImage || '');
+        setContentHtml(fullBlog.content || '');
+        setEditorSessionKey(prev => prev + 1);
+      } else {
+        setBlogLoadError(true);
+        showToast(data.message || 'Failed to load full blog content', 'error');
+      }
+    } catch (err) {
+      if (blogFetchRequestIdRef.current !== requestId) return;
+      console.error('Fetch full blog error:', err);
+      setBlogLoadError(true);
+      showToast('Error loading full blog content. Please try again.', 'error');
+    } finally {
+      if (blogFetchRequestIdRef.current === requestId) {
+        setLoadingBlogContent(false);
+      }
+    }
+  };
+
+  // Edit existing blog
+  const handleEditBlog = (blog) => {
+    openBlogInMode(blog, 'editor');
   };
 
   // Save / Update Blog Post
   const handleSaveBlog = async (e) => {
     if (e) e.preventDefault();
+
+    if (loadingBlogContent) {
+      showToast('Please wait while full blog content is loading...', 'error');
+      return;
+    }
+    if (blogLoadError) {
+      showToast('Full blog content failed to load. Please reload the blog before saving.', 'error');
+      return;
+    }
 
     if (editorRef.current) {
       editorRef.current.querySelectorAll('img.selected-blog-img').forEach(el => {
@@ -1431,7 +1496,12 @@ const BlogManagement = ({ onBack }) => {
           )}
           {activeTab !== 'list' && (
             <button
-              onClick={() => setActiveTab('list')}
+              onClick={() => {
+                blogFetchRequestIdRef.current += 1;
+                setLoadingBlogContent(false);
+                setBlogLoadError(false);
+                setActiveTab('list');
+              }}
               className="px-4 py-3 bg-white/20 hover:bg-white/30 backdrop-blur-md text-white font-bold rounded-2xl transition-all flex items-center gap-2 text-sm"
             >
               <ArrowLeft size={18} />
@@ -1566,17 +1636,7 @@ const BlogManagement = ({ onBack }) => {
 
                   <div className="p-6 pt-0 flex items-center justify-between border-t border-gray-200/50 mt-4">
                     <button
-                      onClick={() => {
-                        setEditingId(blog._id);
-                        setTitle(blog.title);
-                        setSubheading(blog.subheading || '');
-                        setCategory(blog.category || 'General');
-                        setTags(Array.isArray(blog.tags) ? blog.tags.join(', ') : '');
-                        setStatus(blog.status || 'Published');
-                        setCoverImage(blog.coverImage || '');
-                        setContentHtml(blog.content || '');
-                        setActiveTab('preview');
-                      }}
+                      onClick={() => openBlogInMode(blog, 'preview')}
                       className="text-xs font-bold text-gray-600 hover:text-purple-600 flex items-center gap-1"
                     >
                       <Eye size={14} /> Preview
@@ -1623,7 +1683,12 @@ const BlogManagement = ({ onBack }) => {
                 <Edit3 size={14} /> MS Word Editor
               </button>
               <button
-                onClick={() => setActiveTab('preview')}
+                onClick={() => {
+                  if (activeTab === 'editor' && editorRef.current && !loadingBlogContent) {
+                    setContentHtml(editorRef.current.innerHTML);
+                  }
+                  setActiveTab('preview');
+                }}
                 className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
                   activeTab === 'preview' 
                     ? 'clay-flat text-purple-700 font-bold' 
@@ -1637,11 +1702,11 @@ const BlogManagement = ({ onBack }) => {
             <div className="flex items-center gap-3">
               <button
                 onClick={handleSaveBlog}
-                disabled={saving}
+                disabled={saving || loadingBlogContent || blogLoadError}
                 className="px-6 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-black rounded-xl shadow-lg hover:shadow-xl transition-all flex items-center gap-2 text-xs uppercase tracking-wider disabled:opacity-50"
               >
                 {saving ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />}
-                {editingId ? 'Update Article' : 'Publish Article'}
+                {loadingBlogContent ? 'Loading Content...' : (editingId ? 'Update Article' : 'Publish Article')}
               </button>
             </div>
           </div>
@@ -2164,9 +2229,27 @@ const BlogManagement = ({ onBack }) => {
 
                   {/* WYSIWYG Editable Document Area */}
                   <div ref={editorWrapperRef} className="relative">
+                    {loadingBlogContent && (
+                      <div className="absolute inset-0 z-20 bg-white/85 backdrop-blur-xs rounded-3xl flex flex-col items-center justify-center gap-3 text-purple-700 font-bold text-sm">
+                        <Loader2 className="animate-spin" size={28} />
+                        <span>Loading full blog content...</span>
+                      </div>
+                    )}
+                    {blogLoadError && !loadingBlogContent && (
+                      <div className="mb-3 px-4 py-3 bg-rose-50 border border-rose-200 rounded-2xl flex items-center justify-between text-xs font-bold text-rose-700">
+                        <span>Could not load full blog content from server. Saving is disabled to protect your existing article.</span>
+                        <button
+                          type="button"
+                          onClick={() => openBlogInMode({ _id: editingId, title, subheading, category, tags, status, coverImage }, 'editor')}
+                          className="px-3 py-1 bg-rose-600 text-white rounded-lg hover:bg-rose-700 transition-colors cursor-pointer"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    )}
                     <div
                       ref={editorRef}
-                      contentEditable
+                      contentEditable={!loadingBlogContent && !blogLoadError}
                       onPaste={handleEditorPaste}
                       onInput={(e) => {
                         if (editorRef.current) setContentHtml(editorRef.current.innerHTML);
@@ -2547,10 +2630,17 @@ const BlogManagement = ({ onBack }) => {
               </div>
 
               {/* Formatted Article Output */}
-              <div 
-                className="prose prose-purple max-w-none text-gray-800 leading-relaxed preview-canvas"
-                dangerouslySetInnerHTML={{ __html: contentHtml || '<p>No content preview available.</p>' }}
-              />
+              {loadingBlogContent ? (
+                <div className="py-16 flex flex-col items-center justify-center gap-3 text-purple-700 font-bold text-sm">
+                  <Loader2 className="animate-spin" size={28} />
+                  <span>Loading full blog content...</span>
+                </div>
+              ) : (
+                <div 
+                  className="prose prose-purple max-w-none text-gray-800 leading-relaxed preview-canvas"
+                  dangerouslySetInnerHTML={{ __html: contentHtml || '<p>No content preview available.</p>' }}
+                />
+              )}
             </div>
           )}
         </div>
