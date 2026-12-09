@@ -132,7 +132,7 @@ export default function Header() {
             <div className="absolute top-full left-1/2 -translate-x-1/2 pt-3 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-300 z-50 min-w-[220px]">
               <div className="bg-white rounded-2xl shadow-xl border border-gray-100 p-2 flex flex-col gap-0.5">
                 <a
-                  href="https://graphicportfolio.rizeworld.in/"
+                  href="https://rizeworldportfolio.store/"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-gray-700 hover:bg-blue-50 hover:text-rize-primary text-[10px] font-bold tracking-wide px-4 py-3 rounded-xl transition-all uppercase block text-left"
@@ -140,7 +140,7 @@ export default function Header() {
                   Graphic Portfolio
                 </a>
                 <a
-                  href="https://videoportfolio.rizeworld.in/"
+                  href="https://video.rizeworldportfolio.store/"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-gray-700 hover:bg-blue-50 hover:text-rize-primary text-[10px] font-bold tracking-wide px-4 py-3 rounded-xl transition-all uppercase block text-left"
@@ -148,7 +148,7 @@ export default function Header() {
                   Video Portfolio
                 </a>
                 <a
-                  href="https://seoportfolio.rizeworld.in/"
+                  href="https://seo.rizeworldportfolio.store/"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-gray-700 hover:bg-blue-50 hover:text-rize-primary text-[10px] font-bold tracking-wide px-4 py-3 rounded-xl transition-all uppercase block text-left"
@@ -385,7 +385,7 @@ export default function Header() {
                   All Portfolio (Overview)
                 </Link>
                 <a
-                  href="https://graphicportfolio.rizeworld.in/"
+                  href="https://rizeworldportfolio.store/"
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={() => setIsOpen(false)}
@@ -394,7 +394,7 @@ export default function Header() {
                   Graphic Portfolio
                 </a>
                 <a
-                  href="https://videoportfolio.rizeworld.in/"
+                  href="https://video.rizeworldportfolio.store/"
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={() => setIsOpen(false)}
@@ -403,7 +403,7 @@ export default function Header() {
                   Video Portfolio
                 </a>
                 <a
-                  href="https://seoportfolio.rizeworld.in/"
+                  href="https://seo.rizeworldportfolio.store/"
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={() => setIsOpen(false)}
