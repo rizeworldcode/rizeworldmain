@@ -637,9 +637,7 @@ const AddProjectModal = ({ isOpen, onClose, onAdd }) => {
       `${s} Professional shoot`,
       `Accounts Handled: ${c} (${l})`
     ].join('\n');
-    const pkg = deptWorkData[dept]?.package || 'Sliver Package Service';
-    const fee = PACKAGE_DETAILS[pkg]?.fee || 0;
-    updateDeptData(dept, { smmFields: updated, workDetail, amount: (fee * 1.18).toFixed(0) });
+    updateDeptData(dept, { smmFields: updated, workDetail });
   };
 
   const handleSmmPackage = (dept, pkgName) => {
@@ -707,12 +705,20 @@ const AddProjectModal = ({ isOpen, onClose, onAdd }) => {
     }).join('\n\n');
     const combinedDept = selectedDepts.join(', ');
     const combinedPkgs = selectedDepts.map(d => deptWorkData[d]?.package || '').filter(Boolean).join(', ');
+    const departmentAmounts = {};
+    selectedDepts.forEach(d => {
+      const val = parseFloat(deptWorkData[d]?.amount);
+      if (!Number.isNaN(val) && val >= 0) {
+        departmentAmounts[d] = val;
+      }
+    });
     onAdd({
       ...formData,
       department: combinedDept,
       package: combinedPkgs,
       workDetail: combinedWorkDetail,
-      totalAmount: totalAmount
+      totalAmount: totalAmount,
+      departmentAmounts
     });
   };
 
@@ -848,9 +854,18 @@ const AddProjectModal = ({ isOpen, onClose, onAdd }) => {
                         <label className="text-[10px] font-bold text-gray-600 dark:text-gray-400 uppercase tracking-wider block mb-1">Which Platforms / Accounts</label>
                         <input type="text" className="w-full bg-white dark:bg-[#030303] border border-gray-200 dark:border-white/10 rounded-xl px-4 py-2 text-sm text-black dark:text-white outline-none transition-all" placeholder="e.g. Facebook, Instagram" value={data.smmFields?.accountsList || ''} onChange={e => handleSmmField(dept, 'accountsList', e.target.value)} />
                       </div>
-                      <div className="flex items-center justify-between text-xs font-bold text-gray-500 dark:text-gray-400 bg-white/60 dark:bg-white/5 rounded-xl px-4 py-2.5">
+                      <div className="flex items-center justify-between gap-3 text-xs font-bold text-gray-500 dark:text-gray-400 bg-white/60 dark:bg-white/5 rounded-xl px-4 py-2">
                         <span>Package Amount (incl. 18% GST)</span>
-                        <span className="text-blue-600 dark:text-blue-400">₹{parseInt(data.amount || 0).toLocaleString('en-IN')}</span>
+                        <div className="relative flex items-center">
+                          <span className="absolute left-3 text-sm font-bold text-blue-600 dark:text-blue-400">₹</span>
+                          <input
+                            type="number"
+                            min="0"
+                            className="w-36 bg-white dark:bg-[#030303] border border-gray-200 dark:border-white/10 rounded-xl pl-7 pr-3 py-1.5 text-right text-sm font-bold text-blue-600 dark:text-blue-400 focus:border-blue-500 outline-none transition-all"
+                            value={data.amount ?? ''}
+                            onChange={e => updateDeptData(dept, { amount: e.target.value })}
+                          />
+                        </div>
                       </div>
                     </>
                   )}
@@ -880,9 +895,18 @@ const AddProjectModal = ({ isOpen, onClose, onAdd }) => {
                           <button type="button" onClick={() => handleSeoList(dept, [...(data.workDetailsList || ['']), ''])} className="px-3 py-2 rounded-xl border border-dashed border-gray-300 dark:border-white/20 text-xs font-bold text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-500/10 transition-all flex items-center gap-1 cursor-pointer bg-transparent"><Plus size={12} /> Add Detail</button>
                         </div>
                       </div>
-                      <div className="flex items-center justify-between text-xs font-bold text-gray-500 dark:text-gray-400 bg-white/60 dark:bg-white/5 rounded-xl px-4 py-2.5">
+                      <div className="flex items-center justify-between gap-3 text-xs font-bold text-gray-500 dark:text-gray-400 bg-white/60 dark:bg-white/5 rounded-xl px-4 py-2">
                         <span>Package Amount (incl. 18% GST)</span>
-                        <span className="text-emerald-600 dark:text-emerald-400">₹{parseInt(data.amount || 0).toLocaleString('en-IN')}</span>
+                        <div className="relative flex items-center">
+                          <span className="absolute left-3 text-sm font-bold text-emerald-600 dark:text-emerald-400">₹</span>
+                          <input
+                            type="number"
+                            min="0"
+                            className="w-36 bg-white dark:bg-[#030303] border border-gray-200 dark:border-white/10 rounded-xl pl-7 pr-3 py-1.5 text-right text-sm font-bold text-emerald-600 dark:text-emerald-400 focus:border-emerald-500 outline-none transition-all"
+                            value={data.amount ?? ''}
+                            onChange={e => updateDeptData(dept, { amount: e.target.value })}
+                          />
+                        </div>
                       </div>
                     </>
                   )}
@@ -918,9 +942,18 @@ const AddProjectModal = ({ isOpen, onClose, onAdd }) => {
                           <input type="number" className="w-full bg-white dark:bg-[#030303] border border-gray-200 dark:border-white/10 rounded-xl px-4 py-2 text-sm text-black dark:text-white outline-none transition-all" placeholder="Rate" value={data.graphicFields?.perShootAmount || ''} onChange={e => handleGraphicField(dept, 'perShootAmount', e.target.value)} />
                         </div>
                       </div>
-                      <div className="flex items-center justify-between text-xs font-bold text-gray-500 dark:text-gray-400 bg-white/60 dark:bg-white/5 rounded-xl px-4 py-2.5">
+                      <div className="flex items-center justify-between gap-3 text-xs font-bold text-gray-500 dark:text-gray-400 bg-white/60 dark:bg-white/5 rounded-xl px-4 py-2">
                         <span>Calculated Total (incl. 18% GST)</span>
-                        <span className="text-purple-600 dark:text-purple-400">₹{parseInt(data.amount || 0).toLocaleString('en-IN')}</span>
+                        <div className="relative flex items-center">
+                          <span className="absolute left-3 text-sm font-bold text-purple-600 dark:text-purple-400">₹</span>
+                          <input
+                            type="number"
+                            min="0"
+                            className="w-36 bg-white dark:bg-[#030303] border border-gray-200 dark:border-white/10 rounded-xl pl-7 pr-3 py-1.5 text-right text-sm font-bold text-purple-600 dark:text-purple-400 focus:border-purple-500 outline-none transition-all"
+                            value={data.amount ?? ''}
+                            onChange={e => updateDeptData(dept, { amount: e.target.value })}
+                          />
+                        </div>
                       </div>
                     </>
                   )}
@@ -939,9 +972,18 @@ const AddProjectModal = ({ isOpen, onClose, onAdd }) => {
                         <label className="text-[10px] font-bold text-gray-600 dark:text-gray-400 uppercase tracking-wider block mb-1">Number of Pages</label>
                         <input type="number" className="w-full bg-white dark:bg-[#030303] border border-gray-200 dark:border-white/10 rounded-xl px-4 py-2 text-sm text-black dark:text-white outline-none transition-all" placeholder="e.g. 5" value={data.webPages || ''} onChange={e => handleWebPages(dept, e.target.value)} />
                       </div>
-                      <div className="flex items-center justify-between text-xs font-bold text-gray-500 dark:text-gray-400 bg-white/60 dark:bg-white/5 rounded-xl px-4 py-2.5">
+                      <div className="flex items-center justify-between gap-3 text-xs font-bold text-gray-500 dark:text-gray-400 bg-white/60 dark:bg-white/5 rounded-xl px-4 py-2">
                         <span>Package Amount (incl. 18% GST)</span>
-                        <span className="text-rose-600 dark:text-rose-400">₹{parseInt(data.amount || 0).toLocaleString('en-IN')}</span>
+                        <div className="relative flex items-center">
+                          <span className="absolute left-3 text-sm font-bold text-rose-600 dark:text-rose-400">₹</span>
+                          <input
+                            type="number"
+                            min="0"
+                            className="w-36 bg-white dark:bg-[#030303] border border-gray-200 dark:border-white/10 rounded-xl pl-7 pr-3 py-1.5 text-right text-sm font-bold text-rose-600 dark:text-rose-400 focus:border-rose-500 outline-none transition-all"
+                            value={data.amount ?? ''}
+                            onChange={e => updateDeptData(dept, { amount: e.target.value })}
+                          />
+                        </div>
                       </div>
                     </>
                   )}
@@ -969,9 +1011,18 @@ const AddProjectModal = ({ isOpen, onClose, onAdd }) => {
                           <button type="button" onClick={() => handleSeoList(dept, [...(data.workDetailsList || []), ''])} className="px-3 py-2 rounded-xl border border-dashed border-gray-300 dark:border-white/20 text-xs font-bold text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-500/10 transition-all flex items-center gap-1 cursor-pointer bg-transparent"><Plus size={12} /> Add GMB Service Detail</button>
                         </div>
                       </div>
-                      <div className="flex items-center justify-between text-xs font-bold text-gray-500 dark:text-gray-400 bg-white/60 dark:bg-white/5 rounded-xl px-4 py-2.5">
+                      <div className="flex items-center justify-between gap-3 text-xs font-bold text-gray-500 dark:text-gray-400 bg-white/60 dark:bg-white/5 rounded-xl px-4 py-2">
                         <span>GMB Package Amount (incl. 18% GST)</span>
-                        <span className="text-amber-600 dark:text-amber-400">₹{parseInt(data.amount || 0).toLocaleString('en-IN')}</span>
+                        <div className="relative flex items-center">
+                          <span className="absolute left-3 text-sm font-bold text-amber-600 dark:text-amber-400">₹</span>
+                          <input
+                            type="number"
+                            min="0"
+                            className="w-36 bg-white dark:bg-[#030303] border border-gray-200 dark:border-white/10 rounded-xl pl-7 pr-3 py-1.5 text-right text-sm font-bold text-amber-600 dark:text-amber-400 focus:border-amber-500 outline-none transition-all"
+                            value={data.amount ?? ''}
+                            onChange={e => updateDeptData(dept, { amount: e.target.value })}
+                          />
+                        </div>
                       </div>
                     </>
                   )}

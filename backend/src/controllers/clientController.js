@@ -115,6 +115,18 @@ const checkAndTransferCompletedClients = async () => {
 exports.checkAndTransferCompletedClients = checkAndTransferCompletedClients;
 
 
+const normalizeDepartmentAmounts = (raw) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const cleaned = {};
+  for (const [dept, val] of Object.entries(raw)) {
+    const num = Number(val);
+    if (dept && Number.isFinite(num) && num >= 0) {
+      cleaned[dept] = num;
+    }
+  }
+  return cleaned;
+};
+
 exports.createClient = async (req, res) => {
   try {
     const { 
@@ -125,12 +137,14 @@ exports.createClient = async (req, res) => {
       totalAmount, 
       package, 
       department, 
+      departmentAmounts,
       startDate,
       deadline 
     } = req.body;
 
     const total = parseFloat(totalAmount) || 0;
     const generatedTasks = parseWorkDetailToTasks(workDetail);
+    const normalizedDeptAmounts = normalizeDepartmentAmounts(departmentAmounts);
 
     const client = new Client({
       name,
@@ -141,6 +155,7 @@ exports.createClient = async (req, res) => {
       pendingAmount: total,
       package,
       department,
+      ...(normalizedDeptAmounts ? { departmentAmounts: normalizedDeptAmounts } : {}),
       startDate: startDate ? new Date(startDate) : new Date(),
       deadline: deadline ? new Date(deadline) : null,
       status: req.body.status || 'Present',
@@ -335,6 +350,7 @@ exports.updateClient = async (req, res) => {
       workDetail,
       totalAmount,
       totalPrice,
+      departmentAmounts,
       startDate,
       deadline,
       status
@@ -347,6 +363,10 @@ exports.updateClient = async (req, res) => {
     if (packageName !== undefined) client.package = packageName;
     if (workDetail !== undefined) client.workDetail = workDetail;
     if (status !== undefined) client.status = status;
+    if (departmentAmounts !== undefined) {
+      client.departmentAmounts = normalizeDepartmentAmounts(departmentAmounts) || {};
+      client.markModified('departmentAmounts');
+    }
     if (startDate !== undefined) client.startDate = startDate ? new Date(startDate) : null;
     if (deadline !== undefined) client.deadline = deadline ? new Date(deadline) : null;
 
@@ -610,6 +630,7 @@ exports.renewClientPackage = async (req, res) => {
       package: client.package || 'Service Package',
       workDetail: client.workDetail,
       totalPrice: client.totalPrice || 0,
+      departmentAmounts: client.departmentAmounts || {},
       paidAmount: client.paidAmount || 0,
       pendingAmount: client.pendingAmount !== undefined ? client.pendingAmount : Math.max(0, (client.totalPrice || 0) - (client.paidAmount || 0)),
       startDate: client.startDate || client.createdAt || new Date(),
@@ -659,6 +680,7 @@ exports.renewClientPackage = async (req, res) => {
         totalPrice: parseFloat(totalAmount),
         pendingAmount: parseFloat(totalAmount),
         paidAmount: 0,
+        departmentAmounts: normalizeDepartmentAmounts(req.body.departmentAmounts) || {},
         startDate: startDate ? new Date(startDate) : new Date(),
         deadline: deadline ? new Date(deadline) : null,
         status: 'Present',

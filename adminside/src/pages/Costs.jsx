@@ -18,6 +18,11 @@ import { getServiceCosts, updateServiceCosts, getAllClients } from '../api';
 
 const formatINR = (val) => (Number(val) || 0).toLocaleString('en-IN');
 
+const formatSignedINR = (val) => {
+  const num = Number(val) || 0;
+  return num < 0 ? `-₹${formatINR(Math.abs(num))}` : `₹${formatINR(num)}`;
+};
+
 const extractClientDeliverables = (client) => {
   const tasks = Array.isArray(client?.tasks) ? client.tasks : [];
   const workDetail = String(client?.workDetail || '');
@@ -124,7 +129,7 @@ export default function Costs() {
   const fetchClientsList = async (useCache = true) => {
     setClientsLoading(true);
     try {
-      const res = await getAllClients(useCache);
+      const res = await getAllClients(undefined, useCache);
       if (res?.success && Array.isArray(res.data)) {
         setClients(res.data);
       }
@@ -238,14 +243,79 @@ export default function Costs() {
         const reelsCost = deliverables.reels * reelRate;
         const postsCost = deliverables.posts * postRate;
         const shootsCost = deliverables.shoots * shootRate;
-        const totalCost = reelsCost + postsCost + shootsCost;
+        const smmWorkCost = reelsCost + postsCost + shootsCost;
+        const packageAmount = Number(client.totalPrice ?? client.totalAmount ?? 0) || 0;
+        const depts = String(client.department || '')
+          .split(',')
+          .map((d) => d.trim())
+          .filter(Boolean);
+        const isMultiDept = depts.length > 1;
+        const savedDeptAmounts =
+          client.departmentAmounts && typeof client.departmentAmounts === 'object'
+            ? client.departmentAmounts
+            : {};
+        const smmDeptKey = depts.find((d) => d.toUpperCase() === 'SMM');
+        const otherDepts = depts.filter((d) => d !== smmDeptKey);
+        const hasValidAmt = (key) =>
+          Boolean(key) &&
+          savedDeptAmounts[key] !== undefined &&
+          savedDeptAmounts[key] !== null &&
+          savedDeptAmounts[key] !== '' &&
+          Number.isFinite(Number(savedDeptAmounts[key]));
+
+        const hasSavedSmm = hasValidAmt(smmDeptKey);
+        const hasAllOtherSaved =
+          otherDepts.length > 0 && otherDepts.every((d) => hasValidAmt(d));
+
+        let deptSplit = null;
+        let totalCost = smmWorkCost;
+
+        if (isMultiDept && smmDeptKey && (hasSavedSmm || hasAllOtherSaved)) {
+          const otherLabel = otherDepts.join(', ') || 'Other';
+          const savedOtherSum = otherDepts.reduce(
+            (sum, d) => sum + (hasValidAmt(d) ? Number(savedDeptAmounts[d]) : 0),
+            0
+          );
+          const smmPackageAmount = hasSavedSmm
+            ? Number(savedDeptAmounts[smmDeptKey])
+            : Math.max(0, packageAmount - savedOtherSum);
+          const otherAmount = hasAllOtherSaved
+            ? savedOtherSum
+            : Math.max(0, packageAmount - smmPackageAmount);
+
+          totalCost = smmWorkCost + otherAmount;
+          deptSplit = {
+            hasSmmSplit: true,
+            smmLabel: smmDeptKey,
+            smmPackageAmount,
+            smmWorkCost,
+            otherLabel,
+            otherAmount,
+          };
+        } else if (isMultiDept) {
+          const entries = depts
+            .filter((d) => hasValidAmt(d))
+            .map((d) => ({ label: d, amount: Number(savedDeptAmounts[d]) }));
+          deptSplit = {
+            hasSmmSplit: false,
+            entries,
+          };
+        }
+
+        const remainingAmount = packageAmount - totalCost;
+
         return {
           ...client,
           ...deliverables,
           reelsCost,
           postsCost,
           shootsCost,
+          smmWorkCost,
           totalCost,
+          packageAmount,
+          remainingAmount,
+          isMultiDept,
+          deptSplit,
         };
       })
       .filter((c) => {
@@ -268,14 +338,26 @@ export default function Costs() {
         acc.postsCost += c.postsCost;
         acc.shootsCost += c.shootsCost;
         acc.totalCost += c.totalCost;
+        acc.packageAmount += c.packageAmount;
+        acc.remainingAmount += c.remainingAmount;
         return acc;
       },
-      { reels: 0, posts: 0, shoots: 0, reelsCost: 0, postsCost: 0, shootsCost: 0, totalCost: 0 }
+      {
+        reels: 0,
+        posts: 0,
+        shoots: 0,
+        reelsCost: 0,
+        postsCost: 0,
+        shootsCost: 0,
+        totalCost: 0,
+        packageAmount: 0,
+        remainingAmount: 0,
+      }
     );
   }, [clientRows]);
 
   return (
-    <div className="space-y-6 pb-12 max-w-5xl">
+    <div className="space-y-6 pb-12 max-w-7xl">
       {/* Toast Notification */}
       <AnimatePresence>
         {toast.show && (
@@ -535,8 +617,15 @@ export default function Costs() {
               <p className="text-xs text-gray-500 dark:text-gray-400">
                 Total Reels: <span className="font-bold text-purple-600 dark:text-purple-400">{clientTotals.reels} (₹{formatINR(clientTotals.reelsCost)})</span> •{' '}
                 Total Posts: <span className="font-bold text-blue-600 dark:text-blue-400">{clientTotals.posts} (₹{formatINR(clientTotals.postsCost)})</span> •{' '}
-                Total Shoots: <span className="font-bold text-emerald-600 dark:text-emerald-400">{clientTotals.shoots} (₹{formatINR(clientTotals.shootsCost)})</span> •{' '}
-                All Clients Total: <span className="font-bold text-gray-900 dark:text-white">₹{formatINR(clientTotals.totalCost)}</span>
+                Total Shoots: <span className="font-bold text-emerald-600 dark:text-emerald-400">{clientTotals.shoots} (₹{formatINR(clientTotals.shootsCost)})</span>
+              </p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                All Clients Cost: <span className="font-bold text-gray-900 dark:text-white">₹{formatINR(clientTotals.totalCost)}</span> •{' '}
+                Package Total: <span className="font-bold text-blue-600 dark:text-blue-400">₹{formatINR(clientTotals.packageAmount)}</span> •{' '}
+                Remaining Amount:{' '}
+                <span className={`font-bold ${clientTotals.remainingAmount >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                  {formatSignedINR(clientTotals.remainingAmount)}
+                </span>
               </p>
             </div>
           </div>
@@ -571,7 +660,9 @@ export default function Costs() {
                   <th className="py-3.5 px-4 text-center">Reels Cost</th>
                   <th className="py-3.5 px-4 text-center">Posts Cost</th>
                   <th className="py-3.5 px-4 text-center">Shoots Cost</th>
-                  <th className="py-3.5 px-6 text-right">Total Cost</th>
+                  <th className="py-3.5 px-4 text-right">Total Cost</th>
+                  <th className="py-3.5 px-4 text-right">Package Amount</th>
+                  <th className="py-3.5 px-6 text-right">Remaining</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-white/5 text-sm">
@@ -580,7 +671,7 @@ export default function Costs() {
                     key={client._id}
                     className="hover:bg-gray-50/80 dark:hover:bg-white/[0.02] transition-colors"
                   >
-                    <td className="py-3.5 px-6">
+                    <td className="py-3.5 px-6 align-top">
                       <div className="font-bold text-gray-900 dark:text-white">
                         {client.name}
                       </div>
@@ -590,10 +681,29 @@ export default function Costs() {
                         </div>
                       )}
                     </td>
-                    <td className="py-3.5 px-4 text-xs font-semibold text-gray-600 dark:text-gray-300">
-                      {client.department || '-'}
+                    <td className="py-3.5 px-4 text-xs font-semibold text-gray-600 dark:text-gray-300 align-top">
+                      <div>{client.department || '-'}</div>
+                      {client.isMultiDept && client.deptSplit?.hasSmmSplit && (
+                        <div className="mt-1 flex flex-col gap-0.5 text-[11px] whitespace-nowrap">
+                          <span className="text-blue-600 dark:text-blue-400 font-bold">
+                            {client.deptSplit.smmLabel}: ₹{formatINR(client.deptSplit.smmPackageAmount)}
+                          </span>
+                          <span className="text-emerald-600 dark:text-emerald-400 font-bold">
+                            {client.deptSplit.otherLabel}: ₹{formatINR(client.deptSplit.otherAmount)}
+                          </span>
+                        </div>
+                      )}
+                      {client.isMultiDept && !client.deptSplit?.hasSmmSplit && client.deptSplit?.entries?.length > 0 && (
+                        <div className="mt-1 flex flex-col gap-0.5 text-[11px] whitespace-nowrap">
+                          {client.deptSplit.entries.map((entry) => (
+                            <span key={entry.label} className="text-gray-700 dark:text-gray-300 font-bold">
+                              {entry.label}: ₹{formatINR(entry.amount)}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </td>
-                    <td className="py-3.5 px-4 text-center">
+                    <td className="py-3.5 px-4 text-center align-top">
                       <div className="flex flex-col items-center gap-1">
                         <span className="inline-flex items-center justify-center min-w-[36px] px-2.5 py-0.5 rounded-lg text-xs font-bold bg-purple-100 text-purple-700 dark:bg-purple-500/20 dark:text-purple-300">
                           {client.reels}
@@ -603,7 +713,7 @@ export default function Costs() {
                         </span>
                       </div>
                     </td>
-                    <td className="py-3.5 px-4 text-center">
+                    <td className="py-3.5 px-4 text-center align-top">
                       <div className="flex flex-col items-center gap-1">
                         <span className="inline-flex items-center justify-center min-w-[36px] px-2.5 py-0.5 rounded-lg text-xs font-bold bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300">
                           {client.posts}
@@ -613,7 +723,7 @@ export default function Costs() {
                         </span>
                       </div>
                     </td>
-                    <td className="py-3.5 px-4 text-center">
+                    <td className="py-3.5 px-4 text-center align-top">
                       <div className="flex flex-col items-center gap-1">
                         <span className="inline-flex items-center justify-center min-w-[36px] px-2.5 py-0.5 rounded-lg text-xs font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
                           {client.shoots}
@@ -623,10 +733,87 @@ export default function Costs() {
                         </span>
                       </div>
                     </td>
-                    <td className="py-3.5 px-6 text-right whitespace-nowrap">
-                      <span className="text-sm font-extrabold text-gray-900 dark:text-white">
-                        ₹{formatINR(client.totalCost)}
-                      </span>
+                    <td className="py-3.5 px-4 text-right whitespace-nowrap align-top">
+                      <div className="flex flex-col items-end gap-1">
+                        <span className="text-sm font-extrabold text-gray-900 dark:text-white">
+                          ₹{formatINR(client.totalCost)}
+                        </span>
+                        {client.isMultiDept && client.deptSplit?.hasSmmSplit && (
+                          <div className="flex flex-col items-end gap-0.5 text-[11px] font-semibold text-gray-500 dark:text-gray-400">
+                            <span>
+                              {client.deptSplit.otherLabel}:{' '}
+                              <span className="text-emerald-600 dark:text-emerald-400 font-bold">
+                                ₹{formatINR(client.deptSplit.otherAmount)}
+                              </span>
+                            </span>
+                            <span>
+                              {client.deptSplit.smmLabel} Work:{' '}
+                              <span className="text-gray-700 dark:text-gray-300 font-bold">
+                                ₹{formatINR(client.deptSplit.smmWorkCost)}
+                              </span>
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-4 text-right whitespace-nowrap align-top">
+                      <div className="flex flex-col items-end gap-1">
+                        <span className="text-sm font-extrabold text-blue-600 dark:text-blue-400">
+                          ₹{formatINR(client.packageAmount)}
+                        </span>
+                        {client.isMultiDept && client.deptSplit?.hasSmmSplit && (
+                          <div className="flex flex-col items-end gap-0.5 text-[11px] font-semibold text-gray-500 dark:text-gray-400">
+                            <span>
+                              {client.deptSplit.smmLabel}:{' '}
+                              <span className="text-blue-600 dark:text-blue-400 font-bold">
+                                ₹{formatINR(client.deptSplit.smmPackageAmount)}
+                              </span>
+                            </span>
+                            <span>
+                              {client.deptSplit.otherLabel}:{' '}
+                              <span className="text-emerald-600 dark:text-emerald-400 font-bold">
+                                ₹{formatINR(client.deptSplit.otherAmount)}
+                              </span>
+                            </span>
+                          </div>
+                        )}
+                        {client.isMultiDept && !client.deptSplit?.hasSmmSplit && (
+                          <div className="flex flex-col items-end gap-0.5 text-[11px] font-semibold text-gray-500 dark:text-gray-400">
+                            {client.deptSplit?.entries?.length > 0 ? (
+                              client.deptSplit.entries.map((entry) => (
+                                <span key={entry.label}>
+                                  {entry.label}:{' '}
+                                  <span className="text-gray-700 dark:text-gray-300 font-bold">
+                                    ₹{formatINR(entry.amount)}
+                                  </span>
+                                </span>
+                              ))
+                            ) : (
+                              <span className="text-[10px] text-amber-600 dark:text-amber-400">
+                                Set split in Edit Project
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-6 text-right whitespace-nowrap align-top">
+                      <div className="flex flex-col items-end gap-1">
+                        <span
+                          className={`text-sm font-extrabold ${
+                            client.remainingAmount >= 0
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-rose-600 dark:text-rose-400'
+                          }`}
+                        >
+                          {formatSignedINR(client.remainingAmount)}
+                        </span>
+                        {client.isMultiDept && client.deptSplit?.hasSmmSplit && (
+                          <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400">
+                            ₹{formatINR(client.packageAmount)} − ₹{formatINR(client.totalCost)}
+                          </span>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -645,8 +832,20 @@ export default function Costs() {
                   <td className="py-4 px-4 text-center text-xs text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
                     {clientTotals.shoots} Shoots • ₹{formatINR(clientTotals.shootsCost)}
                   </td>
-                  <td className="py-4 px-6 text-right text-base font-extrabold text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                  <td className="py-4 px-4 text-right text-base font-extrabold text-gray-900 dark:text-white whitespace-nowrap">
                     ₹{formatINR(clientTotals.totalCost)}
+                  </td>
+                  <td className="py-4 px-4 text-right text-base font-extrabold text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                    ₹{formatINR(clientTotals.packageAmount)}
+                  </td>
+                  <td
+                    className={`py-4 px-6 text-right text-base font-extrabold whitespace-nowrap ${
+                      clientTotals.remainingAmount >= 0
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    {formatSignedINR(clientTotals.remainingAmount)}
                   </td>
                 </tr>
               </tfoot>

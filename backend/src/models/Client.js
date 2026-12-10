@@ -47,6 +47,10 @@ const clientSchema = new mongoose.Schema({
   package: {
     type: String
   },
+  departmentAmounts: {
+    type: mongoose.Schema.Types.Mixed,
+    default: {}
+  },
   status: {
     type: String,
     enum: ['Pending', 'In Progress', 'Present', 'On Hold', 'Completed'],
@@ -83,6 +87,7 @@ const clientSchema = new mongoose.Schema({
     package: String,
     workDetail: String,
     totalPrice: Number,
+    departmentAmounts: mongoose.Schema.Types.Mixed,
     paidAmount: Number,
     pendingAmount: Number,
     startDate: Date,
