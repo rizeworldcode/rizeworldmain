@@ -36,4 +36,5 @@ dist-ssr
 
 # Large media files (exceeding GitHub's 100MB limit)
 rize digital/public/video/1104.mp4
+rize digital/public/_backup_raw_images/
 *.zip
