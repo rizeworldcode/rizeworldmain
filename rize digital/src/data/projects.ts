@@ -244,7 +244,7 @@ export const PROJECTS: Project[] = [
       "/1920X1000/kafesa/BROWNIE.png",
       "/1920X1000/kafesa/K SANDWICH.jpg.jpeg",
       "/1920X1000/kafesa/KAFESA BURGER.jpg.jpeg",
-      "/1920X1000/kafesa/kafesa.jpg.jpeg"
+      "/1920X1000/kafesa/KAFESA.jpg.jpeg"
     ],
     fallback: "https://images.unsplash.com/photo-1554118811-1e0d58224f24?auto=format&fit=crop&q=80&w=800",
     desc: "Taste the Real Goodness — Aesthetic cafe branding and social media design for Kafesa by Tija Cafe, capturing artisan brunch culture with waffles, fresh coffee and vibrant presentation."
