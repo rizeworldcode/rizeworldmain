@@ -33,6 +33,7 @@ const AVAILABLE_PERMISSIONS = [
   { id: 'clients', label: 'Clients & Projects', description: 'Access clients list, project milestones, and billing' },
   { id: 'companyLeads', label: 'Company Leads (CRM)', description: 'Access company leads and CRM dashboard' },
   { id: 'wallet', label: 'Wallet & Transactions', description: 'View financial transactions and wallet balances' },
+  { id: 'costs', label: 'Costs', description: 'Configure per-reel, per-post, and per-shoot costs' },
   { id: 'salesTracking', label: 'Sales Tracking', description: 'Track sales personnel live location and visits' },
   { id: 'salesPhotos', label: 'Sales Photos', description: 'View client visit verification photos' },
   { id: 'visitingCards', label: 'Visiting Cards', description: 'View scanned visiting cards from field visits' },

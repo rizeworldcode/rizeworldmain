@@ -535,8 +535,26 @@ export const getLeadReminders = (params?: Record<string, any>) => {
   }>(`/company-leads/reminders${query}`);
 };
 
+// Service Costs Endpoints
+export const getServiceCosts = (useCache: boolean = true) =>
+  apiRequest('/service-costs', {}, useCache);
+
+export const updateServiceCosts = (costData: {
+  perReelCost: number;
+  perPostCost: number;
+  perShootCost: number;
+}) => {
+  clearApiCache('service-costs');
+  return apiRequest('/service-costs', {
+    method: 'PUT',
+    body: JSON.stringify(costData),
+  });
+};
+
 export default {
   BASE_URL,
+  getServiceCosts,
+  updateServiceCosts,
   getNextLeadId,
   getAllCompanyLeads,
   getCompanyLeadById,

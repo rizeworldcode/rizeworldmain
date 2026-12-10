@@ -161,6 +161,10 @@ app.use('/api/blogs', blogRoutes);
 const companyLeadRoutes = require('./src/routes/companyLeadRoutes');
 app.use('/api/company-leads', companyLeadRoutes);
 
+// Service Costs & Pricing routes
+const serviceCostRoutes = require('./src/routes/serviceCostRoutes');
+app.use('/api/service-costs', serviceCostRoutes);
+
 // Dynamic Sitemap route for blogs
 const { updateBlogSitemap } = require('./src/utils/sitemapGenerator');
 app.get('/sitemap-blogs.xml', async (req, res) => {

@@ -16,7 +16,8 @@ import {
   ShieldCheck,
   KeyRound,
   Briefcase,
-  Target
+  Target,
+  IndianRupee
 } from 'lucide-react';
 
 const allNavItems = [
@@ -29,6 +30,7 @@ const allNavItems = [
   { icon: Users, label: 'Clients', id: 'clients' },
   { icon: Target, label: 'Company Leads', id: 'companyLeads' },
   { icon: Wallet, label: 'Wallet', id: 'wallet' },
+  { icon: IndianRupee, label: 'Costs', id: 'costs' },
   { icon: MapPin, label: 'Sales Tracking', id: 'salesTracking' },
   { icon: Camera, label: 'Sales Photos', id: 'salesPhotos' },
   { icon: CreditCard, label: 'Visiting Cards', id: 'visitingCards' },
