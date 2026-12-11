@@ -64,11 +64,6 @@ const TEAM_MEMBERS = [
     image: "/team/akash.webp",
   },
   {
-    name: "Komal Saini",
-    role: "SEO Executive",
-    image: "/team/komal.webp",
-  },
-  {
     name: "Ishika Sachdeva",
     role: "SEO Executive",
     image: "/team/ishika.webp",

@@ -70,12 +70,6 @@ const TEAM_MEMBERS = [
     socials: { linkedin: "#", twitter: "#", instagram: "#", facebook: "#" }
   },
   {
-    name: "Komal Saini",
-    role: "SEO Executive",
-    image: "/team/komal.webp",
-    socials: { linkedin: "#", twitter: "#", instagram: "#", facebook: "#" }
-  },
-  {
     name: "Ishika Sachdeva",
     role: "SEO Executive",
     image: "/team/ishika.webp",
