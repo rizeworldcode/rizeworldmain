@@ -227,8 +227,8 @@ function HeroTunnelCanvas({ trackRef }: { trackRef: RefObject<HTMLElement | null
       const cellMargin = 0.24;
 
       const addCardSlab = (
-        pos: THREE.Vector3,
-        rot: THREE.Euler,
+        pos: unknown,
+        rot: unknown,
         cellW: number,
         cellH: number
       ) => {
@@ -354,7 +354,7 @@ function HeroTunnelCanvas({ trackRef }: { trackRef: RefObject<HTMLElement | null
     const segments: TunnelSegmentGroup[] = [];
     for (let i = 0; i < NUM_SEGMENTS; i++) {
       const segment = createSegment(-i * SEGMENT_DEPTH);
-      scene.add(segment as unknown as THREE.Object3D);
+      scene.add(segment);
       segments.push(segment);
     }
 
@@ -404,7 +404,7 @@ function HeroTunnelCanvas({ trackRef }: { trackRef: RefObject<HTMLElement | null
       pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointerNdc, camera);
-      const hits = raycaster.intersectObjects(slabMeshes as unknown as THREE.Object3D[], false);
+      const hits = raycaster.intersectObjects(slabMeshes, false);
       if (!hits.length) return null;
       const hitMesh = hits[0].object as unknown as SlabMesh;
       return hitMesh.userData?.topic || null;
