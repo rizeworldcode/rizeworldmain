@@ -1647,7 +1647,7 @@ const StaffProgressReport = ({ onBack }) => {
                           Daily Payout & Working Hours Breakup
                         </h3>
                         <p className="text-xs text-slate-500 font-bold mt-0.5">
-                          {staffInfo?.name} • {selectedMonth} • Rate: ₹{monthMetrics?.hourlyRate || 0}/hr
+                          {staffInfo?.name} • {selectedMonth} • Rate: {staffInfo?.isSalaryLocked ? '••••/hr' : `₹${monthMetrics?.hourlyRate || 0}/hr`}
                         </p>
                       </div>
                     </div>
@@ -1756,9 +1756,18 @@ const StaffProgressReport = ({ onBack }) => {
                 {/* Modal Footer */}
                 <div className="p-4 sm:p-5 border-t border-slate-200 bg-slate-50/80 flex flex-col sm:flex-row items-center justify-between gap-3">
                   <div className="flex items-center gap-3 text-xs font-bold text-slate-600">
-                    <span>Formula: <code className="font-mono text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded">Daily Hours &times; ₹{monthMetrics?.hourlyRate || 0}/hr</code></span>
+                    <span>
+                      Formula:{' '}
+                      <code className="font-mono text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded">
+                        Daily Hours &times; {staffInfo?.isSalaryLocked ? '••••/hr' : `₹${monthMetrics?.hourlyRate || 0}/hr`}
+                      </code>
+                    </span>
                     <span>•</span>
-                    <span className="text-emerald-700 font-black">Gross Total: ₹{(monthMetrics?.earnedSalary || 0).toLocaleString('en-IN')}</span>
+                    {staffInfo?.isSalaryLocked ? (
+                      <span className="text-slate-500 font-mono">Gross Total: •••••• (Locked)</span>
+                    ) : (
+                      <span className="text-emerald-700 font-black">Gross Total: ₹{(monthMetrics?.earnedSalary || 0).toLocaleString('en-IN')}</span>
+                    )}
                   </div>
                   <button
                     onClick={() => setIsBreakdownModalOpen(false)}
