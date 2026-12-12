@@ -54,10 +54,8 @@ export default function Home() {
         schema={[orgSchema, localBusinessSchema]}
       />
       
-      <div className="relative w-full min-h-screen flex flex-col overflow-hidden bg-[#060218]">
-        <div className="relative z-10 flex flex-col min-h-[70vh] xl:min-h-screen w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 gap-6 justify-center">
-          <HeroSection />
-        </div>
+      <div className="relative w-full flex flex-col overflow-x-clip bg-[#050505]">
+        <HeroSection />
       </div>
 
       <Suspense fallback={null}>
