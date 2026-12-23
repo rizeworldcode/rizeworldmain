@@ -4,6 +4,8 @@ import Header from './components/common/Header';
 import Footer from './components/common/Footer';
 import ScrollToTop from './components/common/ScrollToTop';
 import FloatingButtons from './components/common/FloatingButtons';
+import ChristmasSplashOverlay from './components/common/ChristmasSplashOverlay';
+import ChristmasSiteDecor from './components/common/ChristmasSiteDecor';
 
 const PopupModal = lazy(() => import('./components/common/PopupModal'));
 
@@ -88,6 +90,8 @@ function App() {
 
   return (
     <div className="min-h-screen bg-rize-bg flex flex-col relative z-0 overflow-x-clip">
+      {!isNotFound && <ChristmasSplashOverlay />}
+      {!isNotFound && <ChristmasSiteDecor />}
       {!isNotFound && <ScrollToTop />}
       {!isNotFound && (
         <Suspense fallback={null}>

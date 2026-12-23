@@ -180,7 +180,7 @@ export default function Services() {
             <Link 
               key={idx}
               to={s.path}
-              className="bg-white border border-gray-200/80 rounded-4xl p-8 flex flex-col justify-between group hover:border-rize-primary/40 hover:shadow-[0_20px_50px_rgba(26,86,219,0.06)] transition-all duration-500 relative overflow-hidden cursor-pointer"
+              className="xmas-card bg-white border border-gray-200/80 rounded-4xl p-8 flex flex-col justify-between group hover:border-rize-primary/40 hover:shadow-[0_20px_50px_rgba(26,86,219,0.06)] transition-all duration-500 relative overflow-hidden cursor-pointer"
             >
               <div>
                 <div className={`icon-box ${s.colorClass} mb-8 shadow-xs`}>

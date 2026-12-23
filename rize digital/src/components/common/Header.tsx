@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { ArrowUpRight, MoreVertical, X } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
+import { SantaLogoHat } from './ChristmasSiteDecor';
 
 export default function Header() {
   const [isOpen, setIsOpen] = useState(false);
@@ -53,8 +54,9 @@ export default function Header() {
           : 'bg-white/92 shadow-sm'
       }`}>
 
-        {/* Logo */}
-        <Link to="/" onClick={handleLogoClick} className="flex items-center gap-2 cursor-pointer shrink-0">
+        {/* Logo with Santa Cap snugly resting right on the top edge of letter R */}
+        <Link to="/" onClick={handleLogoClick} className="relative flex items-center gap-2 cursor-pointer shrink-0">
+          <SantaLogoHat className="absolute -top-[4px] md:-top-[4px] left-[9px] md:left-[12px] w-[22px] md:w-[27px] h-auto -rotate-[16deg] z-20 drop-shadow-xs" />
           <img
             src="/images/logo/RW.webp"
             alt="RizeWorld"

@@ -4,6 +4,7 @@ import { ArrowLeft, Printer, PhoneCall, AlertCircle } from 'lucide-react';
 import { HiRocketLaunch } from 'react-icons/hi2';
 import { getPackageById } from '../data/pricingData';
 import SEO from '../components/common/SEO';
+import { SantaLogoHat } from '../components/common/ChristmasSiteDecor';
 
 export default function PackageProposal() {
   const { packageId } = useParams<{ packageId: string }>();
@@ -78,7 +79,8 @@ export default function PackageProposal() {
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6 pb-4">
             {/* Logo */}
             <div className="shrink-0">
-              <Link to="/">
+              <Link to="/" className="relative inline-block">
+                <SantaLogoHat className="absolute top-[9%] left-[10%] w-[38%] h-auto -rotate-[16deg] z-20 drop-shadow-xs" />
                 <img
                   src="/images/logo/RW.png"
                   alt="RizeWorld"

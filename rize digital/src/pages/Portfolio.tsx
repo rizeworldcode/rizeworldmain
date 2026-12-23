@@ -254,7 +254,7 @@ export default function Portfolio() {
                   } catch (e) {}
                   navigate(`/portfolio/${project.id}`);
                 }}
-                className="w-full bg-white rounded-4xl p-4 border border-gray-200/80 shadow-sm flex flex-col group hover:border-rize-primary/40 hover:shadow-[0_20px_50px_rgba(26,86,219,0.12)] transition-all duration-300 relative overflow-hidden cursor-pointer"
+                className="xmas-card w-full bg-white rounded-4xl p-4 border border-gray-200/80 shadow-sm flex flex-col group hover:border-rize-primary/40 hover:shadow-[0_20px_50px_rgba(26,86,219,0.12)] transition-all duration-300 relative overflow-hidden cursor-pointer"
               >
                 {/* Image Box */}
                 <div className="relative overflow-hidden rounded-3xl aspect-[192/100] bg-transparent mb-5">

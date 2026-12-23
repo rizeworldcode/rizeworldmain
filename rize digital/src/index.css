@@ -642,5 +642,49 @@ body {
   clear: both;
 }
 
+/* Subtle glass shimmer + warm holiday hover highlight on editorial cards (no rainbow borders or emoji stickers) */
+.xmas-card {
+  position: relative;
+}
+
+.xmas-card::before,
+.premium-card:not(.pricing-card-featured)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.55) 45%,
+    rgba(251, 191, 36, 0.14) 52%,
+    transparent 75%
+  );
+  transform: translateX(-115%);
+  transition: transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 15;
+}
+
+.xmas-card:hover::before,
+.premium-card:not(.pricing-card-featured):hover::before {
+  transform: translateX(115%);
+}
+
+.xmas-card:hover,
+.premium-card:not(.pricing-card-featured):hover {
+  border-color: rgba(217, 119, 6, 0.35);
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.08), 0 0 22px rgba(217, 119, 6, 0.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xmas-card::before,
+  .premium-card:not(.pricing-card-featured)::before {
+    display: none;
+  }
+}
+
+
+
 
 

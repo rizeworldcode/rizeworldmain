@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { Heart, MessageCircle, Send, Bookmark } from 'lucide-react';
+import { SantaLogoHat } from '../common/ChristmasSiteDecor';
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -129,7 +130,10 @@ export default function AgencyHighlightsSection() {
             >
               {/* Header */}
               <div className="flex items-center px-4 py-3 gap-3">
-                <img src={card.avatar} alt={card.user} width="40" height="40" loading="lazy" decoding="async" className="w-10 h-10 rounded-full object-cover bg-gray-100" />
+                <div className="relative w-10 h-10 shrink-0">
+                  <SantaLogoHat className="absolute top-[8%] left-[10%] w-[40%] h-auto -rotate-[16deg] z-20" />
+                  <img src={card.avatar} alt={card.user} width="40" height="40" loading="lazy" decoding="async" className="w-full h-full rounded-full object-cover bg-gray-100" />
+                </div>
                 <div className="flex flex-col">
                   <span className="text-sm font-bold text-gray-900 leading-tight">{card.user}</span>
                   <span className="text-xs text-gray-500">{card.location}</span>

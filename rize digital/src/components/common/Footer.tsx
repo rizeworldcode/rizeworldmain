@@ -1,5 +1,6 @@
 import { ArrowRight, Phone, Mail, MapPin } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { SantaLogoHat } from './ChristmasSiteDecor';
 
 export default function Footer() {
   return (
@@ -18,7 +19,8 @@ export default function Footer() {
 
           {/* Logo & Main HQ */}
           <div className="flex flex-col sm:flex-row items-center gap-6 shrink-0 w-full xl:w-auto justify-between xl:justify-start">
-            <Link to="/" className="flex items-center">
+            <Link to="/" className="relative inline-flex items-center">
+              <SantaLogoHat className="absolute top-[9%] left-[10%] w-[38%] h-auto -rotate-[16deg] z-20 drop-shadow-xs" />
               <img
                 src="/images/logo/RW.webp"
                 alt="RizeWorld"
@@ -192,11 +194,16 @@ export default function Footer() {
         </div>
 
         {/* COPYRIGHT BOTTOM */}
-        <div className="flex flex-col sm:flex-row items-center justify-center sm:justify-end gap-6 sm:gap-10 pt-4 border-t border-gray-200 text-xs sm:text-sm text-gray-600 font-medium mt-6 sm:mt-0">
-          <span>© All Rights Reserved. Crafted by RizeWorld.</span>
-          <Link to="/privacy" className="hover:text-rize-primary transition-colors">Privacy Policy</Link>
-          <Link to="/terms" className="hover:text-rize-primary transition-colors">Terms of Service</Link>
-          <Link to="/accessibility" className="hover:text-rize-primary transition-colors">Accessibility Arrangements</Link>
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-4 sm:gap-10 pt-4 border-t border-gray-200 text-xs sm:text-sm text-gray-600 font-medium mt-6 sm:mt-0">
+          <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-50/80 border border-rose-200/70 text-rose-700 font-semibold text-xs">
+            Season&apos;s Greetings • RIzeworld Digital Marketing Agency
+          </span>
+          <div className="flex flex-wrap items-center justify-center sm:justify-end gap-5 sm:gap-8">
+            <span>© All Rights Reserved. Crafted by RizeWorld.</span>
+            <Link to="/privacy" className="hover:text-rize-primary transition-colors">Privacy Policy</Link>
+            <Link to="/terms" className="hover:text-rize-primary transition-colors">Terms of Service</Link>
+            <Link to="/accessibility" className="hover:text-rize-primary transition-colors">Accessibility Arrangements</Link>
+          </div>
         </div>
       </div>
     </footer>
