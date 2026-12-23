@@ -2,6 +2,8 @@
 const isLocal = typeof window !== 'undefined' && (
   window.location.hostname === 'localhost' || 
   window.location.hostname === '127.0.0.1' ||
+  window.location.hostname === '::1' ||
+  window.location.hostname === '[::1]' ||
   window.location.hostname.startsWith('192.168.') ||
   window.location.hostname.startsWith('10.') ||
   window.location.hostname.endsWith('.local')
@@ -12,6 +14,16 @@ export const BASE_URL: string = isLocal ? 'http://localhost:45000/api' : 'https:
 const cacheStore = new Map<string, { timestamp: number; data: any }>();
 const inFlightRequests = new Map<string, Promise<any>>();
 const CACHE_TTL_MS = 15000; // 15 seconds client-side cache for fast tab navigation
+let salaryVerifyTokenMemory: string | null = null;
+
+export const setSalaryVerifyToken = (token: string | null) => {
+  salaryVerifyTokenMemory = token ? String(token) : null;
+};
+
+export const clearSalaryVerifyToken = () => {
+  salaryVerifyTokenMemory = null;
+  clearApiCache('staff/salary-sheet');
+};
 
 export const clearApiCache = (prefix?: string) => {
   if (!prefix) {
@@ -72,6 +84,7 @@ async function apiRequest<T = any>(
 
       const response = await fetch(url, {
         ...options,
+        credentials: options.credentials || 'include',
         headers,
       });
 
@@ -86,7 +99,34 @@ async function apiRequest<T = any>(
         }
       }
 
-      const result = await response.json();
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      const rawText = await response.text();
+      const isJsonResponse = /\bapplication\/(?:[\w.+-]+\+)?json\b/.test(contentType);
+
+      if (!isJsonResponse) {
+        const mimeLabel = contentType ? contentType.split(';')[0].trim() : 'unknown content type';
+        if (response.status === 404) {
+          throw new Error('API endpoint not found (HTTP 404). Please ensure the latest backend server is running.');
+        }
+        if (response.status >= 500) {
+          throw new Error(`Backend server error (HTTP ${response.status}). Received unexpected ${mimeLabel} response.`);
+        }
+        throw new Error(`Unexpected response format from server (HTTP ${response.status}, ${mimeLabel}).`);
+      }
+
+      let result: any;
+      if (!rawText.trim()) {
+        if (!response.ok) {
+          throw new Error(`Server returned an empty error response (HTTP ${response.status}).`);
+        }
+        result = { success: true };
+      } else {
+        try {
+          result = JSON.parse(rawText);
+        } catch {
+          throw new Error(`Server returned malformed JSON (HTTP ${response.status}).`);
+        }
+      }
 
       if (useCache && method === 'GET' && result && result.success !== false) {
         cacheStore.set(cacheKey, { timestamp: Date.now(), data: result });
@@ -127,7 +167,49 @@ export const getRevenueAnalytics = (period?: string) => apiRequest(`/dashboard/r
 
 // Staff Endpoints
 export const getAllStaff = (useCache: boolean = true) => apiRequest('/staff', {}, useCache);
-export const getSalarySheet = (useCache: boolean = false) => apiRequest('/staff/salary-sheet', {}, useCache);
+export const verifySalarySheetPassword = async (password: string) => {
+  const result = await apiRequest<{
+    success: boolean;
+    message?: string;
+    verificationToken?: string;
+  }>('/staff/salary-sheet/verify', {
+    method: 'POST',
+    body: JSON.stringify({ password }),
+  });
+  if (result && result.success && result.verificationToken) {
+    setSalaryVerifyToken(result.verificationToken);
+  }
+  return result;
+};
+
+export const getSalarySheet = (useCache: boolean = false) =>
+  apiRequest(
+    '/staff/salary-sheet',
+    salaryVerifyTokenMemory
+      ? { headers: { 'x-salary-token': salaryVerifyTokenMemory } }
+      : {},
+    useCache
+  );
+
+export const clearStaffSalary = (staffId: string, salaryData: any) => {
+  clearApiCache('staff');
+  clearApiCache('transactions');
+  clearApiCache('dashboard');
+  return apiRequest(`/staff/${staffId}/clear-salary`, {
+    method: 'PATCH',
+    body: JSON.stringify(salaryData),
+  });
+};
+
+export const revertStaffSalary = (staffId: string, month: string) => {
+  clearApiCache('staff');
+  clearApiCache('transactions');
+  clearApiCache('dashboard');
+  return apiRequest(`/staff/${staffId}/revert-salary`, {
+    method: 'PATCH',
+    body: JSON.stringify({ month }),
+  });
+};
 export const getStaffById = (id: string, useCache: boolean = false) => apiRequest(`/staff/${id}`, {}, useCache);
 export const markStaffLeave = (staffIds: string[], startDate: string, endDate: string, type: string) => {
   clearApiCache('staff');
@@ -293,13 +375,14 @@ export const verifyOtp = (email: string, otp: string) =>
     body: JSON.stringify({ email, otp }),
   });
 
-export const adminForgotPassword = (email: string, newPassword: string) =>
+export const adminForgotPassword = (email: string, newPassword: string, resetToken?: string) =>
   apiRequest('/admin_forgatePassword', {
     method: 'POST',
-    body: JSON.stringify({ email, newPassword }),
+    body: JSON.stringify({ email, newPassword, resetToken }),
   });
 
 export const adminLogout = () => {
+  clearSalaryVerifyToken();
   clearApiCache();
   return apiRequest('/admin_logout', { method: 'POST' });
 };
@@ -551,6 +634,77 @@ export const updateServiceCosts = (costData: {
   });
 };
 
+export interface AiPendingConfirmation {
+  confirmationId: string;
+  operation: 'CRM_CREATE_LEAD' | 'CRM_UPDATE_LEAD' | 'CRM_DELETE_LEAD';
+  expiresAt: string;
+  ttlSeconds: number;
+  preview: {
+    operation: string;
+    title: string;
+    confirmLabel: string;
+    warning?: string;
+    leadSummary?: Record<string, any>;
+    changes?: Array<{
+      field: string;
+      currentValue?: string;
+      proposedValue?: string;
+    }>;
+  };
+}
+
+export const sendAiChatMessage = (
+  message: string,
+  history: Array<{ role: 'user' | 'model'; text: string }> = []
+) =>
+  apiRequest<{
+    success: boolean;
+    message?: string;
+    data?: {
+      reply: string;
+      intent?: string;
+      action?: {
+        type: 'NAVIGATE';
+        target: 'CLIENTS' | 'COMPANY_LEADS';
+      };
+      pendingConfirmation?: AiPendingConfirmation;
+      toolsUsed?: Array<{ name: string; status: string }>;
+      readOnly?: boolean;
+    };
+  }>('/ai/chat', {
+    method: 'POST',
+    body: JSON.stringify({ message, history }),
+  });
+
+export const confirmAiCrmAction = (confirmationId: string) => {
+  clearApiCache('company-leads');
+  return apiRequest<{
+    success: boolean;
+    message?: string;
+    data?: {
+      operation: string;
+      message: string;
+      lead?: any;
+    };
+  }>('/ai/crm/confirm', {
+    method: 'POST',
+    body: JSON.stringify({ confirmationId }),
+  });
+};
+
+export const cancelAiCrmAction = (confirmationId: string) =>
+  apiRequest<{
+    success: boolean;
+    message?: string;
+    data?: {
+      cancelled: boolean;
+      operation: string;
+    };
+  }>('/ai/crm/cancel', {
+    method: 'POST',
+    body: JSON.stringify({ confirmationId }),
+  });
+
 export default {
   BASE_URL,
   getServiceCosts,
@@ -565,6 +719,10 @@ export default {
   getDashboardStats,
   getAllStaff,
   getSalarySheet,
+  verifySalarySheetPassword,
+  clearSalaryVerifyToken,
+  clearStaffSalary,
+  revertStaffSalary,
   markStaffLeave,
   clockOutAllStaff,
   getAllClients,
@@ -612,4 +770,7 @@ export default {
   addHearing,
   updateHearing,
   deleteHearing,
+  sendAiChatMessage,
+  confirmAiCrmAction,
+  cancelAiCrmAction,
 };

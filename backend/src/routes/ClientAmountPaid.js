@@ -1,9 +1,14 @@
 const express = require("express");
 const router = express.Router();
 const bookingController = require("../controllers/ClientAmountPaid");
-const { protect } = require("../middleware/authMiddleware");
+const { protect, requirePermission } = require("../middleware/authMiddleware");
 
-// Create booking
-router.post("/clientPayment/:clientId", protect, bookingController.updateClientPaidAmount);
+// Record client payment
+router.post(
+  "/clientPayment/:clientId",
+  protect,
+  requirePermission("clients", { allowStaffRoles: ["admin", "data analyst"] }),
+  bookingController.updateClientPaidAmount
+);
 
 module.exports = router;

@@ -1,11 +1,27 @@
 const OldClient = require('../models/OldClient');
 const { checkAndTransferCompletedClients } = require('./clientController');
 const cache = require('../utils/cache');
+const clientAccountService = require('../services/clientAccountService');
 
 // Create Old Client
 exports.createOldClient = async (req, res) => {
   try {
-    const oldClient = new OldClient(req.body);
+    const payload = { ...req.body };
+    const balances = clientAccountService.computeInitialBalances(
+      payload.totalAmount !== undefined ? payload.totalAmount : payload.totalPrice,
+      payload.paidAmount || 0
+    );
+    if (payload.totalAmount === undefined && payload.totalPrice !== undefined) {
+      payload.totalAmount = balances.totalAmount;
+    } else if (payload.totalAmount !== undefined) {
+      payload.totalAmount = balances.totalAmount;
+    }
+    payload.paidAmount = balances.paidAmount;
+    if (payload.pendingAmount === undefined) {
+      payload.pendingAmount = balances.pendingAmount;
+    }
+
+    const oldClient = new OldClient(payload);
     await oldClient.save();
     cache.flushByPrefix('transactions');
     cache.flushByPrefix('dashboard:');
@@ -65,9 +81,23 @@ exports.getOldClient = async (req, res) => {
 // Update Old Client
 exports.updateOldClient = async (req, res) => {
   try {
+    const updatePayload = { ...req.body };
+    if (
+      (updatePayload.totalAmount !== undefined || updatePayload.paidAmount !== undefined) &&
+      updatePayload.pendingAmount === undefined
+    ) {
+      const existing = await OldClient.findById(req.params.id).lean();
+      if (existing) {
+        const nextTotal = updatePayload.totalAmount !== undefined ? updatePayload.totalAmount : existing.totalAmount;
+        const nextPaid = updatePayload.paidAmount !== undefined ? updatePayload.paidAmount : existing.paidAmount;
+        const balances = clientAccountService.computeInitialBalances(nextTotal, nextPaid);
+        updatePayload.pendingAmount = balances.pendingAmount;
+      }
+    }
+
     const oldClient = await OldClient.findByIdAndUpdate(
       req.params.id,
-      req.body,
+      updatePayload,
       { new: true, runValidators: true }
     );
     if (!oldClient) {

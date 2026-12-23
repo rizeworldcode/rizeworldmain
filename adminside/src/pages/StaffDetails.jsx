@@ -48,6 +48,8 @@ import {
   deleteStaffAdvance, 
   updateStaffAdvance, 
   updateStaffAttendance,
+  clearStaffSalary,
+  revertStaffSalary,
   BASE_URL 
 } from '../api';
 import { getStaffAdvanceSummary, isDailyRatedStaff, calculatePayoutForMonth, getCurrentSalaryCycleMonth } from '../utils/salaryCalculator';
@@ -2112,24 +2114,19 @@ const StaffDetails = ({ onAddStaff, onViewTasks }) => {
     const { payout, earnedSalary, advanceDeduction, fullLeaves, halfDays, casualLeaveUsed } = payoutData;
 
     try {
-      const response = await fetch(`${BASE_URL}/staff/${selectedStaffForSalary._id}/clear-salary`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          month: selectedSalaryMonth,
-          baseSalary: selectedStaffForSalary.monthlySalary,
-          earnedSalary,
-          advanceDeduction,
-          payoutSalary: payout,
-          totalLeaves: fullLeaves,
-          totalHalfDays: halfDays,
-          casualLeaveUsed,
-          mode: salaryPaymentDetails.mode,
-          method: salaryPaymentDetails.mode === 'cash' ? 'cash' : salaryPaymentDetails.method,
-          utrNumber: salaryPaymentDetails.utrNumber
-        })
+      const result = await clearStaffSalary(selectedStaffForSalary._id, {
+        month: selectedSalaryMonth,
+        baseSalary: selectedStaffForSalary.monthlySalary,
+        earnedSalary,
+        advanceDeduction,
+        payoutSalary: payout,
+        totalLeaves: fullLeaves,
+        totalHalfDays: halfDays,
+        casualLeaveUsed,
+        mode: salaryPaymentDetails.mode,
+        method: salaryPaymentDetails.mode === 'cash' ? 'cash' : salaryPaymentDetails.method,
+        utrNumber: salaryPaymentDetails.utrNumber
       });
-      const result = await response.json();
       if (result.success) {
         setStaff(staff.map(m =>
           m._id === selectedStaffForSalary._id ? result.data : m
@@ -2151,13 +2148,7 @@ const StaffDetails = ({ onAddStaff, onViewTasks }) => {
     }
 
     try {
-      const response = await fetch(`${BASE_URL}/staff/${member._id}/revert-salary`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ month: targetMonth })
-      });
-
-      const result = await response.json();
+      const result = await revertStaffSalary(member._id, targetMonth);
       if (result.success) {
         setStaff(staff.map(m => m._id === member._id ? result.data : m));
         if (selectedStaffForSalary && selectedStaffForSalary._id === member._id) {

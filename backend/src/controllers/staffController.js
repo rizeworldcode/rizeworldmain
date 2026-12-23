@@ -7,11 +7,16 @@ const Transaction = require('../models/Transaction');
 const Admin = require('../models/adminModel');
 const GlobalSetting = require('../models/GlobalSetting');
 const cache = require('../utils/cache');
+const salaryService = require('../services/salaryService');
 const fs = require('fs');
 const cloudinary = require('../config/cloudinary');
-const jwt = require('jsonwebtoken');
 const upload = require('../middleware/upload');
 const socketUtil = require('../../socket');
+const {
+  signAuthToken,
+  signSalaryVerifyToken,
+  timingSafeCompare
+} = require('../utils/jwtConfig');
 const {
   generateRegistrationOptions,
   verifyRegistrationResponse,
@@ -118,10 +123,9 @@ const getExpectedOriginsAndRpID = (req) => {
 
 // Formats full staff login payload with token
 const formatStaffLoginPayload = async (staff) => {
-  const token = jwt.sign(
+  const token = signAuthToken(
     { id: staff._id, employeeId: staff.employeeId, role: 'staff' },
-    process.env.SECRET_KEY || 'default_secret',
-    { expiresIn: '30d' }
+    '30d'
   );
 
   staff.authToken = token;
@@ -673,10 +677,35 @@ exports.getAllStaff = async (req, res) => {
       });
     }, 60);
 
+    const canViewSalaryFields =
+      req.role === 'admin' &&
+      (req.adminRole === 'superadmin' ||
+        (Array.isArray(req.permissions) &&
+          ['all', 'salarySheet', 'staffDetail', 'removedEmployees'].some((k) => req.permissions.includes(k))));
+
+    const responseData = canViewSalaryFields
+      ? staffWithCounts
+      : staffWithCounts.map((item) => {
+          const {
+            monthlySalary,
+            salaryStatus,
+            salaryHistory,
+            salaryRevisions,
+            advances,
+            salaryCalculationType,
+            accountHolder,
+            accountNumber,
+            ifscCode,
+            bankName,
+            ...safeFields
+          } = item;
+          return safeFields;
+        });
+
     res.status(200).json({
       success: true,
-      count: staffWithCounts.length,
-      data: staffWithCounts
+      count: responseData.length,
+      data: responseData
     });
   } catch (error) {
     res.status(500).json({
@@ -686,52 +715,57 @@ exports.getAllStaff = async (req, res) => {
   }
 };
 
-// Verify salary sheet password
+// Verify salary sheet password and issue short-lived salary verification token
 exports.verifySalaryPassword = async (req, res) => {
   try {
-    const { password } = req.body;
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: 'Authentication required.' });
+    }
+
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
     const correctPassword = process.env.SALARY_SHEET_PASSWORD;
 
     if (!correctPassword) {
       return res.status(500).json({ success: false, message: 'Salary sheet password not configured on server.' });
     }
 
-    if (password !== correctPassword) {
+    if (!password || !timingSafeCompare(password, String(correctPassword))) {
       return res.status(401).json({ success: false, message: 'Incorrect password. Access denied.' });
     }
 
-    res.status(200).json({ success: true, message: 'Access granted.' });
+    const verificationToken = signSalaryVerifyToken(
+      { id: req.user._id, role: req.role },
+      '15m'
+    );
+
+    res.cookie('salaryVerifyToken', verificationToken, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      maxAge: 15 * 60 * 1000,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: 'Access granted.',
+      verificationToken,
+    });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(500).json({ success: false, message: 'Verification failed.' });
   }
 };
 
 // Get salary sheet (all active staff base salaries + payout data)
 exports.getSalarySheet = async (req, res) => {
   try {
-    const cacheKey = 'staff:salary-sheet';
-
-    const result = await cache.fetchOrCompute(cacheKey, async () => {
-      const staff = await Staff.find({ isRemoved: { $ne: true } })
-        .select('name employeeId department role jobType monthlySalary joiningDate clock attendance leaves createdAt salaryRevisions salaryHistory advances salaryCalculationType exemptClockInOut salaryStatus')
-        .sort({ department: 1, name: 1 })
-        .lean();
-
-      const totalPayroll = staff.reduce((sum, s) => sum + (s.monthlySalary || 0), 0);
-
-      return {
-        count: staff.length,
-        totalPayroll,
-        data: staff
-      };
-    }, 60);
+    const result = await salaryService.getSalarySheetData();
 
     res.status(200).json({
       success: true,
       ...result
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(error?.statusCode || 500).json({ success: false, message: error.message });
   }
 };
 
@@ -964,6 +998,25 @@ exports.getStaffById = async (req, res) => {
       });
     }
 
+    // Enforce server-side access: Admins with relevant permission, self, or reporting manager
+    if (req.role === 'admin') {
+      const perms = Array.isArray(req.permissions) ? req.permissions : [];
+      const allowedAdmin =
+        req.adminRole === 'superadmin' ||
+        perms.includes('all') ||
+        ['dashboard', 'staffDetail', 'todayWork', 'salarySheet', 'removedEmployees'].some((k) => perms.includes(k));
+      if (!allowedAdmin) {
+        return res.status(403).json({ success: false, message: 'Access denied: Insufficient permissions.' });
+      }
+    } else if (req.role === 'student') {
+      const isSelf = String(req.user?._id) === String(staff._id);
+      const reportingList = Array.isArray(staff.reportingPerson) ? staff.reportingPerson : [];
+      const isManager = Boolean(req.user?.employeeId && reportingList.includes(req.user.employeeId));
+      if (!isSelf && !isManager) {
+        return res.status(403).json({ success: false, message: 'Access denied: You can only view your own or reportee profiles.' });
+      }
+    }
+
     // Auto-sync any completed clock records under 5 hours to Half-Day
     if (syncHalfDayAttendance(staff)) {
       await staff.save();
@@ -982,6 +1035,14 @@ exports.getStaffById = async (req, res) => {
       }
     }
 
+    const isSelfProfile = req.role === 'student' && String(req.user?._id) === String(staff._id);
+    const canViewStaffSalary =
+      isSelfProfile ||
+      (req.role === 'admin' &&
+        (req.adminRole === 'superadmin' ||
+          (Array.isArray(req.permissions) &&
+            ['all', 'salarySheet', 'staffDetail', 'removedEmployees'].some((k) => req.permissions.includes(k)))));
+
     res.status(200).json({
       success: true,
       data: {
@@ -995,7 +1056,7 @@ exports.getStaffById = async (req, res) => {
         profilePic: staff.profilePic || '',
         joiningDate: staff.joiningDate,
         createdAt: staff.createdAt,
-        monthlySalary: staff.monthlySalary,
+        ...(canViewStaffSalary ? { monthlySalary: staff.monthlySalary } : {}),
         jobType: staff.jobType,
         role: staff.role,
         clock: staff.clock || [],
@@ -1003,17 +1064,21 @@ exports.getStaffById = async (req, res) => {
         status: staff.status,
         clock_status: staff.clock_status,
         attendance: staff.attendance || [],
-        salaryStatus: staff.salaryStatus,
-        salaryHistory: staff.salaryHistory || [],
-        salaryRevisions: staff.salaryRevisions || [],
-        advances: staff.advances || [],
+        ...(canViewStaffSalary
+          ? {
+              salaryStatus: staff.salaryStatus,
+              salaryHistory: staff.salaryHistory || [],
+              salaryRevisions: staff.salaryRevisions || [],
+              advances: staff.advances || [],
+              accountHolder: staff.accountHolder || '',
+              accountNumber: staff.accountNumber || '',
+              ifscCode: staff.ifscCode || '',
+              bankName: staff.bankName || '',
+            }
+          : {}),
         leaves: staff.leaves || [],
         totalCasualLeaves: staff.totalCasualLeaves,
         todayClock: todayClockRecord || null,
-        accountHolder: staff.accountHolder || '',
-        accountNumber: staff.accountNumber || '',
-        ifscCode: staff.ifscCode || '',
-        bankName: staff.bankName || '',
         documents: staff.documents || [],
         reportingPerson: staff.reportingPerson || [],
         reportingPersonName,
@@ -2092,80 +2157,39 @@ exports.updateTodayWork = async (req, res) => {
       tasks = existingTasks;
     }
 
-    // Check if a task is being removed
+    // Check if a task is being removed — authorize ONLY from verified JWT-backed req.user / req.role
     if (tasks.length < existingTasks.length) {
       const allowedEmployeeIds = ['RW-9752', 'RW-1702'];
-      const reqEmployeeId = req.user?.employeeId || req.body?.employeeId || req.body?.managerEmployeeId || req.body?.managerId;
-      const reqRole = (req.user?.role || req.body?.managerRole || req.body?.role || '').toLowerCase();
+      let isAllowed = false;
 
-      let isAllowed = allowedEmployeeIds.includes(reqEmployeeId);
-
-      // Check admin / superadmin / subadmin / adminPanelAccess
-      if (!isAllowed && (
-        reqRole === 'admin' ||
-        reqRole === 'superadmin' ||
-        reqRole === 'subadmin' ||
-        req.user?.isAdmin ||
-        req.body?.isAdmin === true ||
-        req.body?.isAdmin === 'true' ||
-        req.body?.adminPanelAccess === true
-      )) {
-        isAllowed = true;
-      }
-
-      // Check token in Authorization header or cookies to verify if requester is Admin / Admin panel user
-      if (!isAllowed) {
-        let token = null;
-        if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
-          token = req.headers.authorization.split(' ')[1];
-        } else if (req.cookies && (req.cookies.token || req.cookies.jwt)) {
-          token = req.cookies.token || req.cookies.jwt;
-        }
-
-        if (token) {
-          try {
-            const decoded = jwt.verify(token, process.env.SECRET_KEY || 'default_secret');
-            if (decoded) {
-              const dRole = (decoded.role || '').toLowerCase();
-              if (dRole === 'admin' || dRole === 'superadmin' || dRole === 'subadmin' || decoded.isAdmin) {
-                isAllowed = true;
-              } else if (decoded.id) {
-                const adminUser = await Admin.findById(decoded.id).select('_id role isActive').lean();
-                if (adminUser && adminUser.isActive !== false) {
-                  isAllowed = true;
-                }
-              }
-            }
-          } catch (tErr) {
-            // Token verification failed or not an admin JWT
-          }
-        }
-      }
-
-      // Check if requester has a TL (Team Leader) role
-      if (!isAllowed && (reqRole.includes('tl') || reqRole.includes('team leader'))) {
-        isAllowed = true;
-      }
-
-      // Check if target staff reports to this requester
-      if (!isAllowed && reqEmployeeId && staff.reportingPerson) {
-        const reportingList = Array.isArray(staff.reportingPerson)
-          ? staff.reportingPerson
-          : [staff.reportingPerson];
-        if (reportingList.includes(reqEmployeeId)) {
-          isAllowed = true;
-        }
-      }
-
-      // If still not determined, query manager staff from DB to check role and reporting
-      if (!isAllowed && reqEmployeeId) {
-        const managerStaff = await Staff.findOne({ employeeId: reqEmployeeId });
-        if (managerStaff) {
-          const mRole = (managerStaff.role || '').toLowerCase();
-          if (mRole.includes('tl') || mRole.includes('team leader') || mRole === 'admin') {
+      if (req.role === 'admin') {
+        if (req.user?.isActive !== false) {
+          const perms = Array.isArray(req.permissions) ? req.permissions : [];
+          if (
+            req.adminRole === 'superadmin' ||
+            perms.includes('all') ||
+            perms.includes('todayWork')
+          ) {
             isAllowed = true;
           }
-          if (staff.reportingPerson && staff.reportingPerson.includes(reqEmployeeId)) {
+        }
+      } else if (req.role === 'student' && req.user && !req.user.isRemoved) {
+        const verifiedEmployeeId = req.user.employeeId;
+        const verifiedStaffRole = String(req.user.role || '').toLowerCase();
+
+        if (verifiedEmployeeId && allowedEmployeeIds.includes(verifiedEmployeeId)) {
+          isAllowed = true;
+        } else if (
+          verifiedStaffRole.includes('tl') ||
+          verifiedStaffRole.includes('team leader') ||
+          verifiedStaffRole === 'admin'
+        ) {
+          isAllowed = true;
+        } else if (verifiedEmployeeId && staff.reportingPerson) {
+          const reportingList = Array.isArray(staff.reportingPerson)
+            ? staff.reportingPerson
+            : [staff.reportingPerson];
+          if (reportingList.includes(verifiedEmployeeId)) {
             isAllowed = true;
           }
         }
@@ -3218,59 +3242,7 @@ exports.updateAttendance = async (req, res) => {
 // Add Advance Payment for staff
 exports.addAdvance = async (req, res) => {
   try {
-    const staffId = req.params.id;
-    const { amount, date, reason, mode, method, utrNumber, notes } = req.body;
-
-    const numAmount = Number(amount);
-    if (!numAmount || numAmount <= 0) {
-      return res.status(400).json({ success: false, message: 'Please provide a valid advance amount greater than 0.' });
-    }
-
-    const staff = await Staff.findById(staffId);
-    if (!staff) {
-      return res.status(404).json({ success: false, message: 'Staff member not found.' });
-    }
-
-    const newAdvance = {
-      amount: numAmount,
-      date: date ? new Date(date) : new Date(),
-      reason: reason || 'Advance Salary / Payment',
-      mode: mode || 'online',
-      method: method || (mode === 'cash' ? 'cash' : 'phonepe'),
-      utrNumber: utrNumber || '',
-      status: 'Pending',
-      settledInMonth: null,
-      settledAmount: 0,
-      settledAt: null,
-      notes: notes || '',
-      createdAt: new Date()
-    };
-
-    if (!staff.advances) staff.advances = [];
-    staff.advances.push(newAdvance);
-    await staff.save();
-
-    // Create a transaction record for this advance payout
-    try {
-      await Transaction.create({
-        type: 'advance_payment',
-        name: staff.name,
-        amount: numAmount,
-        date: newAdvance.date,
-        mode: newAdvance.mode,
-        method: newAdvance.method === 'other' ? (newAdvance.mode === 'cash' ? 'cash' : 'bank_transfer') : newAdvance.method,
-        utrNumber: newAdvance.utrNumber,
-        referenceId: staff._id,
-        referenceModel: 'Staff',
-        description: `Advance payment to ${staff.name} (${staff.employeeId}) - ${reason || 'Advance pay'}`
-      });
-    } catch (txErr) {
-      console.error('Error recording transaction for staff advance:', txErr);
-    }
-
-    cache.flushByPrefix('staff:');
-    cache.flushByPrefix('transactions');
-    cache.flushByPrefix('dashboard:');
+    const staff = await salaryService.addAdvance(req.params.id, req.body);
 
     res.status(201).json({
       success: true,
@@ -3279,43 +3251,14 @@ exports.addAdvance = async (req, res) => {
     });
   } catch (error) {
     console.error('Error adding staff advance:', error);
-    res.status(400).json({ success: false, message: error.message });
+    res.status(error?.statusCode || 400).json({ success: false, message: error.message });
   }
 };
 
 // Delete an advance payment (if entered by mistake)
 exports.deleteAdvance = async (req, res) => {
   try {
-    const { id: staffId, advanceId } = req.params;
-
-    const staff = await Staff.findById(staffId);
-    if (!staff) {
-      return res.status(404).json({ success: false, message: 'Staff not found' });
-    }
-
-    const advIndex = (staff.advances || []).findIndex(a => a._id.toString() === advanceId);
-    if (advIndex === -1) {
-      return res.status(404).json({ success: false, message: 'Advance record not found' });
-    }
-
-    const advanceToDelete = staff.advances[advIndex];
-    staff.advances.splice(advIndex, 1);
-    await staff.save();
-
-    // Delete associated advance transaction if found
-    try {
-      await Transaction.deleteMany({
-        referenceId: staff._id,
-        type: 'advance_payment',
-        amount: advanceToDelete.amount
-      });
-    } catch (txErr) {
-      console.warn('Could not remove advance transaction:', txErr);
-    }
-
-    cache.flushByPrefix('staff:');
-    cache.flushByPrefix('transactions');
-    cache.flushByPrefix('dashboard:');
+    const staff = await salaryService.deleteAdvance(req.params.id, req.params.advanceId);
 
     res.status(200).json({
       success: true,
@@ -3324,32 +3267,14 @@ exports.deleteAdvance = async (req, res) => {
     });
   } catch (error) {
     console.error('Error deleting advance:', error);
-    res.status(400).json({ success: false, message: error.message });
+    res.status(error?.statusCode || 400).json({ success: false, message: error.message });
   }
 };
 
 // Update advance details (e.g. status or notes)
 exports.updateAdvance = async (req, res) => {
   try {
-    const { id: staffId, advanceId } = req.params;
-    const { status, notes, reason } = req.body;
-
-    const staff = await Staff.findById(staffId);
-    if (!staff) {
-      return res.status(404).json({ success: false, message: 'Staff not found' });
-    }
-
-    const advance = (staff.advances || []).find(a => a._id.toString() === advanceId);
-    if (!advance) {
-      return res.status(404).json({ success: false, message: 'Advance record not found' });
-    }
-
-    if (status) advance.status = status;
-    if (notes !== undefined) advance.notes = notes;
-    if (reason !== undefined) advance.reason = reason;
-
-    await staff.save();
-    cache.flushByPrefix('staff:');
+    const staff = await salaryService.updateAdvance(req.params.id, req.params.advanceId, req.body);
 
     res.status(200).json({
       success: true,
@@ -3358,118 +3283,14 @@ exports.updateAdvance = async (req, res) => {
     });
   } catch (error) {
     console.error('Error updating advance:', error);
-    res.status(400).json({ success: false, message: error.message });
+    res.status(error?.statusCode || 400).json({ success: false, message: error.message });
   }
 };
 
 // Clear salary status and save to history with advance deduction support
 exports.clearSalary = async (req, res) => {
   try {
-    const {
-      month,
-      baseSalary,
-      earnedSalary,
-      advanceDeduction = 0,
-      payoutSalary,
-      totalLeaves,
-      totalHalfDays,
-      casualLeaveUsed,
-      mode,
-      method,
-      utrNumber
-    } = req.body;
-
-    const staff = await Staff.findById(req.params.id);
-    if (!staff) {
-      return res.status(404).json({
-        success: false,
-        message: 'Staff not found'
-      });
-    }
-
-    const numAdvanceDeduction = Math.max(0, Number(advanceDeduction) || 0);
-    const grossEarned = Number(earnedSalary !== undefined ? earnedSalary : (payoutSalary ?? baseSalary)) || 0;
-    const finalPayout = Math.max(0, Number(payoutSalary !== undefined ? payoutSalary : (grossEarned - numAdvanceDeduction)) || 0);
-
-    // If advance deduction was applied, settle pending advances up to numAdvanceDeduction
-    let remainingToSettle = numAdvanceDeduction;
-    if (staff.advances && staff.advances.length > 0 && remainingToSettle > 0) {
-      for (const adv of staff.advances) {
-        if (remainingToSettle <= 0) break;
-        if (adv.status !== 'Settled') {
-          const unpaidOnThisAdv = (adv.amount || 0) - (adv.settledAmount || 0);
-          if (unpaidOnThisAdv > 0) {
-            const settleFromThis = Math.min(unpaidOnThisAdv, remainingToSettle);
-            adv.settledAmount = (adv.settledAmount || 0) + settleFromThis;
-            adv.settledInMonth = month;
-            adv.settledAt = new Date();
-            if (adv.settledAmount >= adv.amount) {
-              adv.status = 'Settled';
-            } else {
-              adv.status = 'Pending';
-            }
-            remainingToSettle -= settleFromThis;
-          }
-        }
-      }
-    }
-
-    // Calculate total remaining advance balance after this settlement
-    const activeAdvanceBalance = (staff.advances || []).reduce((sum, a) => {
-      if (a.status === 'Settled') return sum;
-      return sum + Math.max(0, (a.amount || 0) - (a.settledAmount || 0));
-    }, 0);
-
-    // Update staff salary history & status
-    staff.salaryStatus = 'Paid';
-    if (!staff.salaryHistory) staff.salaryHistory = [];
-
-    // Remove any existing entry for this month if re-clearing
-    const cleanMonth = (month || '').replace(/\s*\(Current\)/i, '').trim();
-    staff.salaryHistory = staff.salaryHistory.filter(h => {
-      const hClean = (h.month || '').replace(/\s*\(Current\)/i, '').trim();
-      return hClean !== cleanMonth;
-    });
-
-    staff.salaryHistory.push({
-      month,
-      baseSalary: Number(baseSalary) || staff.monthlySalary,
-      earnedSalary: grossEarned,
-      advanceDeduction: numAdvanceDeduction,
-      payoutSalary: finalPayout,
-      advanceBalanceRemaining: activeAdvanceBalance,
-      totalLeaves,
-      totalHalfDays,
-      casualLeavesUsed: typeof casualLeaveUsed === 'number' ? casualLeaveUsed : (casualLeaveUsed === 'Yes' || casualLeaveUsed === true ? 1 : 0),
-      paidAt: new Date(),
-      mode,
-      method: method === 'cash' ? 'cash' : (method || 'phonepe'),
-      utrNumber
-    });
-
-    await staff.save();
-
-    // Create transaction record for salary payout
-    try {
-      await Transaction.create({
-        type: 'salary',
-        name: staff.name,
-        amount: finalPayout,
-        date: new Date(),
-        mode,
-        method: method === 'cash' ? 'cash' : (method || 'phonepe'),
-        utrNumber,
-        referenceId: staff._id,
-        referenceModel: 'Staff',
-        description: `Salary payment for ${month}${numAdvanceDeduction > 0 ? ` (after ₹${numAdvanceDeduction} advance deduction)` : ''}`
-      });
-    } catch (txErr) {
-      console.error('Error creating salary transaction:', txErr);
-    }
-
-    cache.flushByPrefix('staff:');
-    cache.flushByPrefix('transactions');
-    cache.flushByPrefix('dashboard:');
+    const staff = await salaryService.clearSalary(req.params.id, req.body);
 
     res.status(200).json({
       success: true,
@@ -3477,7 +3298,7 @@ exports.clearSalary = async (req, res) => {
       data: staff
     });
   } catch (error) {
-    res.status(400).json({
+    res.status(error?.statusCode || 400).json({
       success: false,
       message: error.message
     });
@@ -3487,63 +3308,16 @@ exports.clearSalary = async (req, res) => {
 // Revert salary payment for a specific month
 exports.revertSalary = async (req, res) => {
   try {
-    const { month } = req.body;
-    const staffId = req.params.id;
-
-    const staff = await Staff.findById(staffId);
-    if (!staff) {
-      return res.status(404).json({ success: false, message: 'Staff not found' });
-    }
-
-    const cleanTargetMonth = month ? month.replace(/\s*\(Current\)/i, '').trim() : '';
-
-    // If any advances were settled in this month, revert them to Pending
-    if (staff.advances && staff.advances.length > 0) {
-      staff.advances.forEach(adv => {
-        const advMonthClean = (adv.settledInMonth || '').replace(/\s*\(Current\)/i, '').trim();
-        if (advMonthClean === cleanTargetMonth) {
-          adv.status = 'Pending';
-          adv.settledAmount = 0;
-          adv.settledInMonth = null;
-          adv.settledAt = null;
-        }
-      });
-    }
-
-    // Remove the salary history record matching target month
-    const updatedSalaryHistory = (staff.salaryHistory || []).filter(h => {
-      const hClean = h.month ? h.month.replace(/\s*\(Current\)/i, '').trim() : '';
-      return hClean !== cleanTargetMonth;
-    });
-
-    staff.salaryHistory = updatedSalaryHistory;
-    staff.salaryStatus = 'Pending';
-
-    await staff.save();
-
-    // Delete associated salary transaction for this month if found
-    try {
-      await Transaction.deleteMany({
-        referenceId: staff._id,
-        type: 'salary',
-        description: { $regex: cleanTargetMonth, $options: 'i' }
-      });
-    } catch (txErr) {
-      console.error('Error deleting transaction for reverted salary:', txErr);
-    }
-
-    cache.flushByPrefix('staff:');
-    cache.flushByPrefix('transactions');
-    cache.flushByPrefix('dashboard:');
+    const staff = await salaryService.revertSalary(req.params.id, req.body);
 
     res.status(200).json({
       success: true,
-      message: `Salary for ${month} reverted successfully`,
+      message: `Salary for ${req.body?.month} reverted successfully`,
       data: staff
     });
   } catch (error) {
     console.error('Error reverting salary:', error);
-    res.status(400).json({ success: false, message: error.message });
+    res.status(error?.statusCode || 400).json({ success: false, message: error.message });
   }
 };
 

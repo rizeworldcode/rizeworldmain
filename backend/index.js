@@ -7,8 +7,18 @@ const path = require('path');
 const cors = require('cors');
 const { connectDB } = require('./db/dbconnection.js');
 
-// Load environment variables from .env file
-dotenv.config();
+// Load environment variables from backend/.env explicitly regardless of cwd
+const dotenvResult = dotenv.config({ path: path.join(__dirname, '.env') });
+// Backfill only if a Gemini env var is missing or whitespace-empty without overriding non-empty process env
+if (dotenvResult.parsed) {
+  for (const key of ['GEMINI_API_KEY', 'GEMINI_MODEL']) {
+    if (String(process.env[key] || '').trim() === '' && String(dotenvResult.parsed[key] || '').trim() !== '') {
+      process.env[key] = dotenvResult.parsed[key];
+    }
+  }
+}
+const { validateSecurityConfig } = require('./src/utils/jwtConfig');
+validateSecurityConfig();
 
   const app = express();  
 // CORS configuration
@@ -55,7 +65,7 @@ const corsOptions = {
   },
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
   credentials: true,
-  allowedHeaders: ['Content-Type', 'Authorization', 'Origin', 'Accept', 'X-Requested-With', 'x-staff-id', 'X-Staff-Id']
+  allowedHeaders: ['Content-Type', 'Authorization', 'Origin', 'Accept', 'X-Requested-With', 'x-staff-id', 'X-Staff-Id', 'x-salary-token', 'X-Salary-Token']
 };
 
 // Apply CORS middleware
@@ -87,8 +97,30 @@ app.use(compression());
 app.use(express.json({ limit: '50mb' }));
 app.use(cookieParser());
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
+const { protect } = require('./src/middleware/authMiddleware');
+const SENSITIVE_UPLOAD_EXT_RE = /\.(pdf|doc|docx|xls|xlsx|csv|txt|json)$/i;
+const PUBLIC_MEDIA_IMAGE_EXT_RE = /\.(jpe?g|png|webp|gif|avif|svg)$/i;
+
+function isSensitiveUploadPath(relativePath) {
+  const clean = String(relativePath || '').replace(/^\/+/, '');
+  const baseName = path.basename(clean).toLowerCase();
+  if (baseName.startsWith('document-')) return true;
+  if (SENSITIVE_UPLOAD_EXT_RE.test(baseName)) return true;
+  if (!PUBLIC_MEDIA_IMAGE_EXT_RE.test(baseName)) return true;
+  return false;
+}
+
 app.use(express.static(path.join(__dirname, '/public')));
-app.use('/uploads', express.static(path.join(__dirname, '/uploads')));
+app.use('/uploads', (req, res, next) => {
+  const cleanPath = String(req.path || '').replace(/^\/+/, '');
+  if (!cleanPath || cleanPath.includes('..') || cleanPath.includes('\\') || cleanPath.includes('\0')) {
+    return res.status(403).json({ success: false, message: 'Forbidden' });
+  }
+  if (isSensitiveUploadPath(`uploads/${cleanPath}`)) {
+    return protect(req, res, next);
+  }
+  return next();
+}, express.static(path.join(__dirname, '/uploads')));
 
 // Fast Health check endpoints
 app.get('/health', (req, res) => {
@@ -165,6 +197,10 @@ app.use('/api/company-leads', companyLeadRoutes);
 const serviceCostRoutes = require('./src/routes/serviceCostRoutes');
 app.use('/api/service-costs', serviceCostRoutes);
 
+// Read-only Business Intelligence AI routes (Phase 1.3)
+const aiRoutes = require('./src/routes/aiRoutes');
+app.use('/api/ai', aiRoutes);
+
 // Dynamic Sitemap route for blogs
 const { updateBlogSitemap } = require('./src/utils/sitemapGenerator');
 app.get('/sitemap-blogs.xml', async (req, res) => {
@@ -208,45 +244,51 @@ app.get('/sitemap.xml', (req, res) => {
 });
 
 
-// Secure proxy endpoint to stream files from backend/public
-// Usage: /public-file?path=uploads/filename.pdf
-const { protect } = require('./src/middleware/authMiddleware');
-app.get('/public-file', async (req, res) => {
+// Hardened file proxy endpoint for uploads: prevents traversal/symlink escape and protects sensitive documents
+app.get('/public-file', async (req, res, next) => {
   try {
     const requested = String(req.query.path || '');
-    if (!requested) return res.status(400).json({ success: false, message: 'Missing path' });
+    if (!requested || requested.includes('\0') || requested.includes('\\')) {
+      return res.status(400).json({ success: false, message: 'Invalid path' });
+    }
 
-    // Only allow files inside the uploads folder to prevent traversal
-    const normalizedRequested = requested.replace(/^\//, ''); // remove leading slash
+    const normalizedRequested = requested.replace(/^\/+/, '');
     if (!normalizedRequested.startsWith('uploads/')) {
       return res.status(403).json({ success: false, message: 'Forbidden' });
     }
 
-    const fullPath = path.join(__dirname, normalizedRequested);
-    const normalizedFull = path.normalize(fullPath);
-    const uploadsRoot = path.normalize(path.join(__dirname, 'uploads'));
+    const fs = require('fs');
+    const uploadsRoot = path.resolve(path.join(__dirname, 'uploads'));
+    const uploadsPrefix = uploadsRoot.endsWith(path.sep) ? uploadsRoot : uploadsRoot + path.sep;
+    const resolvedFull = path.resolve(path.join(__dirname, normalizedRequested));
 
-    // Ensure resolved path is inside the uploads directory
-    if (!normalizedFull.startsWith(uploadsRoot)) {
+    // Strict directory containment check (fixes prefix-sibling bypass like uploads-secret/)
+    if (!resolvedFull.startsWith(uploadsPrefix)) {
       return res.status(403).json({ success: false, message: 'Forbidden' });
     }
 
-    const fs = require('fs');
-    if (!fs.existsSync(normalizedFull)) {
+    // Sensitive documents/non-image files require authentication
+    if (isSensitiveUploadPath(normalizedRequested)) {
+      await new Promise((resolve, reject) => {
+        protect(req, res, (err) => (err ? reject(err) : resolve()));
+      }).catch((authErr) => {
+        throw authErr;
+      });
+    }
+
+    if (!fs.existsSync(resolvedFull)) {
       const host = req.headers.host || '';
       if (host.includes('localhost') || host.includes('127.0.0.1')) {
         const axios = require('axios');
         const prodUrl = `https://backend.rizeworld.in/${normalizedRequested}`;
         try {
-          // Fetch the file from production backend
           const response = await axios({
             method: 'get',
             url: prodUrl,
             responseType: 'stream'
           });
 
-          // Create write stream to save the file locally
-          const writer = fs.createWriteStream(normalizedFull);
+          const writer = fs.createWriteStream(resolvedFull);
           response.data.pipe(writer);
 
           await new Promise((resolve, reject) => {
@@ -254,7 +296,7 @@ app.get('/public-file', async (req, res) => {
             writer.on('error', reject);
           });
         } catch (downloadErr) {
-          console.error(`Failed to download missing file from production fallback: ${prodUrl}`, downloadErr.message);
+          console.error(`Failed to download missing file from production fallback`, downloadErr.message);
           return res.status(404).json({ success: false, message: 'File not found' });
         }
       } else {
@@ -262,23 +304,40 @@ app.get('/public-file', async (req, res) => {
       }
     }
 
-    // Set permissive embedding headers for the proxied response
+    // Verify resolved realpath to prevent symlink escapes outside uploadsRoot
+    const realUploadsRoot = fs.existsSync(uploadsRoot) ? fs.realpathSync(uploadsRoot) : uploadsRoot;
+    const realTarget = fs.realpathSync(resolvedFull);
+    const realUploadsPrefix = realUploadsRoot.endsWith(path.sep) ? realUploadsRoot : realUploadsRoot + path.sep;
+    if (!realTarget.startsWith(realUploadsPrefix)) {
+      return res.status(403).json({ success: false, message: 'Forbidden' });
+    }
+
     res.setHeader('Content-Security-Policy', "frame-ancestors 'self' http://localhost:5173 http://localhost:5174 http://localhost:5175");
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    // Stream file
-    return res.sendFile(normalizedFull, (err) => {
+    return res.sendFile(realTarget, (err) => {
       if (err) {
-        console.error('Error sending file:', err);
+        console.error('Error sending file:', err.message);
         if (!res.headersSent) res.status(404).end();
       }
     });
   } catch (err) {
-    console.error('public-file error', err);
+    if (err && err.statusCode) {
+      return res.status(err.statusCode).json({ success: false, message: err.message });
+    }
+    console.error('public-file error:', err.message);
     return res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
 
+
+// Return structured JSON 404 for unmatched /api routes instead of Express default HTML
+app.use('/api', (req, res) => {
+  return res.status(404).json({
+    success: false,
+    message: 'API endpoint not found.',
+  });
+});
 
 // Global error handling middleware - ensure all API errors return JSON instead of raw HTML
 app.use((err, req, res, next) => {
@@ -294,7 +353,9 @@ app.use((err, req, res, next) => {
 
   const message = err.type === 'entity.too.large'
     ? 'Payload too large. Please reduce the size of the images or content.'
-    : (err.message || 'Internal server error');
+    : (statusCode >= 500 && process.env.NODE_ENV === 'production'
+      ? 'Internal server error'
+      : (err.message || 'Internal server error'));
 
   if (res.headersSent) {
     return next(err);
