@@ -180,7 +180,7 @@ test('Phase 1.4 Navigation Security: rejects unknown targets, arbitrary URLs, an
   );
 
   // Unknown targets, arbitrary URLs, and non-NAVIGATE actions rejected with 400
-  for (const badTarget of ['DASHBOARD', 'WALLET', 'SALARY', '/wallet', 'https://evil.example', 'javascript:alert(1)']) {
+  for (const badTarget of ['UNKNOWN_TAB', 'SETTINGS_HACK', 'SALARY', '/wallet', 'https://evil.example', 'javascript:alert(1)']) {
     assert.throws(
       () => resolveSafeNavigationAction(badTarget, superAdmin),
       (err) => err.statusCode === 400 && err.code === 'UNKNOWN_NAVIGATION_TARGET'

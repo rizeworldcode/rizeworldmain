@@ -311,7 +311,7 @@ test('Phase 1.5 Server RBAC: enforces companyLeads permission, preserves superad
 
       // 6. Direct unknown navigation target & arbitrary URL rejection
       assert.throws(
-        () => resolveSafeNavigationAction('WALLET', { role: 'admin', adminRole: 'superadmin', permissions: [] }),
+        () => resolveSafeNavigationAction('UNKNOWN_TAB', { role: 'admin', adminRole: 'superadmin', permissions: [] }),
         (err) => err.statusCode === 400 && err.code === 'UNKNOWN_NAVIGATION_TARGET'
       );
       assert.throws(

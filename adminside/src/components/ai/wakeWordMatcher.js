@@ -42,3 +42,23 @@ export function isSleepCommand(rawTranscript = '') {
   if (!cleaned) return false;
   return SLEEP_COMMAND_PATTERN.test(cleaned);
 }
+
+const VOICE_CONFIRM_PATTERN =
+  /^(?:ok(?:ay)?|yes|yeah|yep|yup|haan|ha|han|ji|confirm|approve|proceed|done|kar\s*do|kardo|kar\s*de|theek\s*hai|thik\s*hai|chalo|bilkul|sure)(?:\s+(?:please|sir|kar\s*do|kardo|it|this))?[.!?\s]*$/i;
+
+const VOICE_CANCEL_PATTERN =
+  /^(?:no|nope|nahi|nah|na|cancel|abort|stop|mat\s*karo|mat\s*kar|rehne\s*do|rahne\s*do|chhodo|chodo)(?:\s+(?:please|it|this|karo))?[.!?\s]*$/i;
+
+/**
+ * Detect hands-free confirmation or cancellation responses when a write action is pending.
+ * Returns `'confirm' | 'cancel' | null`.
+ */
+export function parseVoiceConfirmationCommand(rawTranscript = '') {
+  const cleaned = String(rawTranscript || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return null;
+  if (VOICE_CONFIRM_PATTERN.test(cleaned)) return 'confirm';
+  if (VOICE_CANCEL_PATTERN.test(cleaned)) return 'cancel';
+  return null;
+}

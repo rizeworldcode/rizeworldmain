@@ -2140,8 +2140,9 @@ const downloadDelayWork = async (clientId, startDate, endDate) => {
   }
 };
 
-const ClientProjectsView = ({ onBack, onLock }) => {
-  const { id: clientId } = useParams();
+const ClientProjectsView = ({ clientId: propClientId, onBack, onLock }) => {
+  const { id: paramClientId } = useParams();
+  const clientId = propClientId || paramClientId;
   const navigateHook = useNavigate();
   const handleBack = onBack || (() => navigateHook('/clients'));
   const [projects, setProjects] = useState([]);
@@ -2188,7 +2189,10 @@ const ClientProjectsView = ({ onBack, onLock }) => {
   };
 
   const fetchClientData = useCallback(async () => {
-    if (!clientId) return;
+    if (!clientId) {
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
       const response = await fetch(getApiUrl(`/clients/${clientId}`), {

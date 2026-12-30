@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseWakeWordTranscript, isSleepCommand } from '../src/components/ai/wakeWordMatcher.js';
+import {
+  parseWakeWordTranscript,
+  isSleepCommand,
+  parseVoiceConfirmationCommand,
+} from '../src/components/ai/wakeWordMatcher.js';
 
 test('parseWakeWordTranscript matches Hello/Hey RizeWorld and STT variants', () => {
   const cases = [
@@ -40,4 +44,13 @@ test('isSleepCommand detects exit phrases', () => {
   assert.equal(isSleepCommand('stop listening'), true);
   assert.equal(isSleepCommand('band karo'), true);
   assert.equal(isSleepCommand('show revenue'), false);
+});
+
+test('parseVoiceConfirmationCommand detects confirm and cancel phrases', () => {
+  assert.equal(parseVoiceConfirmationCommand('yes'), 'confirm');
+  assert.equal(parseVoiceConfirmationCommand('Haan kar do'), 'confirm');
+  assert.equal(parseVoiceConfirmationCommand('confirm please'), 'confirm');
+  assert.equal(parseVoiceConfirmationCommand('nahi'), 'cancel');
+  assert.equal(parseVoiceConfirmationCommand('cancel karo'), 'cancel');
+  assert.equal(parseVoiceConfirmationCommand('show revenue'), null);
 });

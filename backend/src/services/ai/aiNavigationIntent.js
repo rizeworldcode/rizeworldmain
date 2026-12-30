@@ -3,6 +3,101 @@ const ALLOWED_NAVIGATION_TARGETS = Object.freeze({
   COMPANY_LEADS: 'COMPANY_LEADS',
 });
 
+const PORTAL_NAVIGATION_TARGETS = Object.freeze({
+  AUTOMATION: 'AUTOMATION',
+  DASHBOARD: 'DASHBOARD',
+  TODAY_WORK: 'TODAY_WORK',
+  STAFF_DETAIL: 'STAFF_DETAIL',
+  SALARY_SHEET: 'SALARY_SHEET',
+  WALLET: 'WALLET',
+  COSTS: 'COSTS',
+  SALES_TRACKING: 'SALES_TRACKING',
+  HIRING: 'HIRING',
+});
+
+const PORTAL_TARGET_SPECS = [
+  {
+    target: 'AUTOMATION',
+    label: 'AI Automation Center',
+    reply: 'Opening AI Automation Center.',
+    patterns: [
+      /^(?:open|show|go\s*to|back\s*to|navigate(?:\s*to)?|kholo|dikhao)\s+(?:the\s+)?(?:ai|ai\s+center|automation|automation\s+center|home)(?:\s+page)?$/i,
+    ],
+  },
+  {
+    target: 'DASHBOARD',
+    label: 'Overview Dashboard',
+    reply: 'Opening Overview Dashboard.',
+    patterns: [
+      /^(?:open|show|go\s*to|navigate(?:\s*to)?|kholo|dikhao)\s+(?:the\s+)?(?:dashboard|overview|admin\s+portal|portal)(?:\s+page)?$/i,
+      /^(?:dashboard|overview|portal)\s+(?:kholo|dikhao|open\s*karo)$/i,
+    ],
+  },
+  {
+    target: 'SALARY_SHEET',
+    label: 'Salary Sheet',
+    reply: 'Opening Salary Sheet.',
+    patterns: [
+      /^(?:open|show|go\s*to|navigate(?:\s*to)?|kholo|dikhao)\s+(?:the\s+)?(?:salary|salary\s+sheet|payroll|payout)(?:\s+page)?$/i,
+      /^(?:salary|salary\s+sheet|payroll)\s+(?:kholo|dikhao|open\s*karo)$/i,
+    ],
+  },
+  {
+    target: 'WALLET',
+    label: 'Wallet',
+    reply: 'Opening Wallet.',
+    patterns: [
+      /^(?:open|show|go\s*to|navigate(?:\s*to)?|kholo|dikhao)\s+(?:the\s+)?(?:wallet|transactions|expenses)(?:\s+page)?$/i,
+      /^(?:wallet|transactions)\s+(?:kholo|dikhao|open\s*karo)$/i,
+    ],
+  },
+  {
+    target: 'STAFF_DETAIL',
+    label: 'Employee Details',
+    reply: 'Opening Employee Details.',
+    patterns: [
+      /^(?:open|show|go\s*to|navigate(?:\s*to)?|kholo|dikhao)\s+(?:the\s+)?(?:staff|employees?|employee\s+details?|staff\s+details?)(?:\s+page)?$/i,
+      /^(?:staff|employees?|employee\s+details?)\s+(?:kholo|dikhao|open\s*karo)$/i,
+    ],
+  },
+  {
+    target: 'TODAY_WORK',
+    label: "Today's Assigned Work",
+    reply: "Opening Today's Assigned Work.",
+    patterns: [
+      /^(?:open|show|go\s*to|navigate(?:\s*to)?|kholo|dikhao)\s+(?:the\s+)?(?:today\s+work|today\s+assigned\s+work|assigned\s+work|tasks?)(?:\s+page)?$/i,
+      /^(?:today\s+work|assigned\s+work)\s+(?:kholo|dikhao|open\s*karo)$/i,
+    ],
+  },
+  {
+    target: 'COSTS',
+    label: 'Costs',
+    reply: 'Opening Costs.',
+    patterns: [
+      /^(?:open|show|go\s*to|navigate(?:\s*to)?|kholo|dikhao)\s+(?:the\s+)?(?:costs?|costing)(?:\s+page)?$/i,
+      /^(?:costs?|costing)\s+(?:kholo|dikhao|open\s*karo)$/i,
+    ],
+  },
+  {
+    target: 'SALES_TRACKING',
+    label: 'Sales Tracking',
+    reply: 'Opening Sales Tracking.',
+    patterns: [
+      /^(?:open|show|go\s*to|navigate(?:\s*to)?|kholo|dikhao)\s+(?:the\s+)?(?:sales|sales\s+tracking)(?:\s+page)?$/i,
+      /^(?:sales\s+tracking)\s+(?:kholo|dikhao|open\s*karo)$/i,
+    ],
+  },
+  {
+    target: 'HIRING',
+    label: 'Hiring Posts',
+    reply: 'Opening Hiring Posts.',
+    patterns: [
+      /^(?:open|show|go\s*to|navigate(?:\s*to)?|kholo|dikhao)\s+(?:the\s+)?(?:hiring|hiring\s+posts|jobs)(?:\s+page)?$/i,
+      /^(?:hiring|hiring\s+posts)\s+(?:kholo|dikhao|open\s*karo)$/i,
+    ],
+  },
+];
+
 const NAVIGATION_TARGET_PERMISSIONS = Object.freeze({
   CLIENTS: 'clients',
   COMPANY_LEADS: 'companyLeads',
@@ -104,6 +199,17 @@ function detectNavigationIntent(message) {
     }
   }
 
+  for (const spec of PORTAL_TARGET_SPECS) {
+    for (const pattern of spec.patterns) {
+      if (pattern.test(cleaned)) {
+        return {
+          target: spec.target,
+          reply: spec.reply,
+        };
+      }
+    }
+  }
+
   return null;
 }
 
@@ -131,7 +237,16 @@ function resolveSafeNavigationAction(actionOrTarget, actor) {
   }
 
   const normalizedTarget = String(rawTarget || '').trim().toUpperCase();
-  if (!Object.prototype.hasOwnProperty.call(ALLOWED_NAVIGATION_TARGETS, normalizedTarget)) {
+  const isCoreTarget = Object.prototype.hasOwnProperty.call(
+    ALLOWED_NAVIGATION_TARGETS,
+    normalizedTarget
+  );
+  const isPortalTarget = Object.prototype.hasOwnProperty.call(
+    PORTAL_NAVIGATION_TARGETS,
+    normalizedTarget
+  );
+
+  if (!isCoreTarget && !isPortalTarget) {
     throw createNavError(
       400,
       `Navigation target "${String(rawTarget || '')}" is not allowed.`,
@@ -139,7 +254,7 @@ function resolveSafeNavigationAction(actionOrTarget, actor) {
     );
   }
 
-  if (!hasNavigationPermission(actor, normalizedTarget)) {
+  if (isCoreTarget && !hasNavigationPermission(actor, normalizedTarget)) {
     const label = TARGET_LABELS[normalizedTarget] || normalizedTarget;
     throw createNavError(
       403,
@@ -148,14 +263,21 @@ function resolveSafeNavigationAction(actionOrTarget, actor) {
     );
   }
 
+  if (isPortalTarget && (!actor || actor.role !== 'admin')) {
+    throw createNavError(403, 'Access denied: Admin privileges required.', 'NAVIGATION_FORBIDDEN');
+  }
+
   return {
     type: 'NAVIGATE',
-    target: ALLOWED_NAVIGATION_TARGETS[normalizedTarget],
+    target: isCoreTarget
+      ? ALLOWED_NAVIGATION_TARGETS[normalizedTarget]
+      : PORTAL_NAVIGATION_TARGETS[normalizedTarget],
   };
 }
 
 module.exports = {
   ALLOWED_NAVIGATION_TARGETS,
+  PORTAL_NAVIGATION_TARGETS,
   NAVIGATION_TARGET_PERMISSIONS,
   hasNavigationPermission,
   hasClientsPermission,

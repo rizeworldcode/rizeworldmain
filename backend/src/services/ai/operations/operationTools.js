@@ -5,6 +5,8 @@ const Client = require('../../../models/Client');
 const Transaction = require('../../../models/Transaction');
 const DelayWork = require('../../../models/DelayWork');
 const HR_hearing = require('../../../models/HR_hearingModel');
+const GlobalSetting = require('../../../models/GlobalSetting');
+const CompanyLead = require('../../../models/CompanyLead');
 const salaryService = require('../../salaryService');
 const clientAccountService = require('../../clientAccountService');
 const {
@@ -1345,6 +1347,181 @@ const OPERATION_TOOL_DEFINITIONS = [
           status: h.status || 'Pending',
           date: h.date || h.createdAt,
         })),
+      };
+    },
+  },
+  {
+    name: 'getTodayAssignedWorkSummary',
+    description:
+      "Read-only summary of today's assigned work across active staff (tasks assigned, completed count, and staff with pending work).",
+    requiredPermissions: ['todayWork', 'staffDetail', 'dashboard'],
+    declaration: {
+      name: 'getTodayAssignedWorkSummary',
+      description: "Get today's assigned work progress across staff.",
+      parameters: { type: SchemaType.OBJECT, properties: {} },
+    },
+    validateArgs(raw) {
+      const args = assertObj(raw);
+      assertKeys(args, [], 'getTodayAssignedWorkSummary');
+      return {};
+    },
+    async execute() {
+      const todayKey = new Date().toISOString().slice(0, 10);
+      const staffList = await Staff.find({ isRemoved: { $ne: true } })
+        .select('name role department todayWork todayWorkDate')
+        .lean();
+
+      let totalTasks = 0;
+      let completedTasks = 0;
+      const pendingStaff = [];
+
+      for (const s of staffList) {
+        const tasks = Array.isArray(s.todayWork) ? s.todayWork : [];
+        const isToday = !s.todayWorkDate || String(s.todayWorkDate).slice(0, 10) === todayKey;
+        if (!isToday || tasks.length === 0) continue;
+
+        totalTasks += tasks.length;
+        const done = tasks.filter((t) => Boolean(t?.completed || t?.isCompleted || t?.status === 'Completed')).length;
+        completedTasks += done;
+        if (done < tasks.length) {
+          pendingStaff.push({
+            name: s.name,
+            role: s.role || '',
+            completed: done,
+            total: tasks.length,
+          });
+        }
+      }
+
+      return {
+        date: todayKey,
+        totalStaff: staffList.length,
+        totalTasks,
+        completedTasks,
+        pendingTasks: Math.max(0, totalTasks - completedTasks),
+        pendingStaff: pendingStaff.slice(0, 12),
+      };
+    },
+  },
+  {
+    name: 'getServiceCostsSummary',
+    description:
+      'Read-only summary of internal per-reel, per-post, and per-shoot rates plus estimated active client deliverables cost.',
+    requiredPermissions: ['costs', 'clients', 'dashboard'],
+    declaration: {
+      name: 'getServiceCostsSummary',
+      description: 'Get internal service costing rates (reel/post/shoot) and active client deliverables cost.',
+      parameters: { type: SchemaType.OBJECT, properties: {} },
+    },
+    validateArgs(raw) {
+      const args = assertObj(raw);
+      assertKeys(args, [], 'getServiceCostsSummary');
+      return {};
+    },
+    async execute() {
+      const [setting, clients] = await Promise.all([
+        GlobalSetting.findOne({ key: 'serviceCosts' }).lean(),
+        Client.find({ isCompleted: { $ne: true } })
+          .select('name reels posts shoots department')
+          .lean(),
+      ]);
+
+      const rates = setting?.value || {};
+      const perReelCost = Number(rates.perReelCost) >= 0 ? Number(rates.perReelCost) : 500;
+      const perPostCost = Number(rates.perPostCost) >= 0 ? Number(rates.perPostCost) : 300;
+      const perShootCost = Number(rates.perShootCost) >= 0 ? Number(rates.perShootCost) : 1500;
+
+      let totalCost = 0;
+      const breakdown = [];
+      for (const c of clients) {
+        const reels = Number(c.reels) || 0;
+        const posts = Number(c.posts) || 0;
+        const shoots = Number(c.shoots) || 0;
+        if (reels === 0 && posts === 0 && shoots === 0) continue;
+        const clientCost = reels * perReelCost + posts * perPostCost + shoots * perShootCost;
+        totalCost += clientCost;
+        breakdown.push({
+          name: c.name,
+          reels,
+          posts,
+          shoots,
+          totalCost: toMoney(clientCost),
+        });
+      }
+
+      return {
+        rates: { perReelCost, perPostCost, perShootCost },
+        activeClientsWithDeliverables: breakdown.length,
+        estimatedTotalCost: toMoney(totalCost),
+        topClients: breakdown.slice(0, 10),
+      };
+    },
+  },
+  {
+    name: 'getMorningBriefing',
+    description:
+      "Read-only executive daily briefing combining active clients, pending payments, due/overdue company leads, today's assigned work progress, and salary lock status.",
+    requiredPermissions: ['dashboard'],
+    declaration: {
+      name: 'getMorningBriefing',
+      description: 'Get a complete daily business briefing for the admin.',
+      parameters: { type: SchemaType.OBJECT, properties: {} },
+    },
+    validateArgs(raw) {
+      const args = assertObj(raw);
+      assertKeys(args, [], 'getMorningBriefing');
+      return {};
+    },
+    async execute() {
+      const now = new Date();
+      const todayKey = now.toISOString().slice(0, 10);
+      const endOfToday = new Date(`${todayKey}T23:59:59.999Z`);
+
+      const [clients, dueLeads, staffList, salaryLockSetting] = await Promise.all([
+        Client.find({ isCompleted: { $ne: true } }).select('name pendingAmount').lean(),
+        CompanyLead.find({
+          status: { $nin: ['Converted', 'Lost', 'Closed'] },
+          followUpDate: { $lte: endOfToday },
+        })
+          .select('name status followUpDate')
+          .limit(15)
+          .lean(),
+        Staff.find({ isRemoved: { $ne: true } }).select('name todayWork todayWorkDate').lean(),
+        GlobalSetting.findOne({ key: 'isSalaryLocked' }).lean(),
+      ]);
+
+      let totalPendingPayments = 0;
+      for (const c of clients) {
+        totalPendingPayments += Number(c.pendingAmount) || 0;
+      }
+
+      let totalTasks = 0;
+      let completedTasks = 0;
+      for (const s of staffList) {
+        const tasks = Array.isArray(s.todayWork) ? s.todayWork : [];
+        const isToday = !s.todayWorkDate || String(s.todayWorkDate).slice(0, 10) === todayKey;
+        if (!isToday || tasks.length === 0) continue;
+        totalTasks += tasks.length;
+        completedTasks += tasks.filter((t) =>
+          Boolean(t?.completed || t?.isCompleted || t?.status === 'Completed')
+        ).length;
+      }
+
+      return {
+        date: todayKey,
+        activeClients: clients.length,
+        totalPendingPayments: toMoney(totalPendingPayments),
+        dueOrOverdueLeadsCount: dueLeads.length,
+        dueLeadsPreview: dueLeads.slice(0, 5).map((l) => ({
+          name: l.name,
+          status: l.status,
+          followUpDate: l.followUpDate,
+        })),
+        todayWork: {
+          totalTasks,
+          completedTasks,
+        },
+        isSalaryLocked: Boolean(salaryLockSetting?.value),
       };
     },
   },

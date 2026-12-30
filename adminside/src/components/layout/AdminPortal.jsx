@@ -1,5 +1,5 @@
-import { useState, useMemo, lazy, Suspense } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useMemo, useEffect, lazy, Suspense } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Sparkles } from 'lucide-react';
 import Sidebar from './Sidebar';
 import Header from './Header';
@@ -41,21 +41,35 @@ const TAB_ORDER = [
 
 const AdminPortal = ({ onLogout, adminEmail, theme, toggleTheme, hasAccess }) => {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const initialTab = useMemo(() => {
+    const requestedTab = searchParams.get('tab');
+    if (requestedTab && TAB_ORDER.includes(requestedTab) && hasAccess(requestedTab)) {
+      return requestedTab;
+    }
     for (const tab of TAB_ORDER) {
       if (hasAccess(tab)) return tab;
     }
     return 'dashboard';
-  }, [hasAccess]);
+  }, [hasAccess, searchParams]);
 
   const [activeTab, setActiveTab] = useState(initialTab);
   const [selectedClientId, setSelectedClientId] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  useEffect(() => {
+    const requestedTab = searchParams.get('tab');
+    if (requestedTab && TAB_ORDER.includes(requestedTab) && hasAccess(requestedTab)) {
+      setSelectedClientId(null);
+      setActiveTab(requestedTab);
+    }
+  }, [hasAccess, searchParams]);
+
   const handleSelectTab = (tabId) => {
     setSelectedClientId(null);
     setActiveTab(tabId);
+    setSearchParams({ tab: tabId }, { replace: true });
     setMobileMenuOpen(false);
   };
 

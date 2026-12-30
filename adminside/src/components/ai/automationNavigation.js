@@ -3,6 +3,18 @@ export const AUTOMATION_ROUTE_ALLOWLIST = Object.freeze({
   COMPANY_LEADS: '/company-leads',
 });
 
+export const PORTAL_ROUTE_ALLOWLIST = Object.freeze({
+  AUTOMATION: '/automation',
+  DASHBOARD: '/portal?tab=dashboard',
+  TODAY_WORK: '/portal?tab=todayWork',
+  STAFF_DETAIL: '/portal?tab=staffDetail',
+  SALARY_SHEET: '/portal?tab=salarySheet',
+  WALLET: '/portal?tab=wallet',
+  COSTS: '/portal?tab=costs',
+  SALES_TRACKING: '/portal?tab=salesTracking',
+  HIRING: '/portal?tab=hiring',
+});
+
 function hasPermission(role, permissions, permissionKey) {
   if (role === 'superadmin') return true;
   if (!Array.isArray(permissions)) return false;
@@ -52,7 +64,7 @@ export function resolveNavigationTargetRoute(
     return { allowed: false, reason: 'Unsupported action type.' };
   }
   const target = String(action.target || '').trim().toUpperCase();
-  const mappedRoute = AUTOMATION_ROUTE_ALLOWLIST[target];
+  const mappedRoute = AUTOMATION_ROUTE_ALLOWLIST[target] || PORTAL_ROUTE_ALLOWLIST[target];
   if (!mappedRoute) {
     return { allowed: false, reason: 'Navigation target is not in the approved allowlist.' };
   }

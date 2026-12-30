@@ -154,6 +154,9 @@ const AutomationCenter = ({
     isThinking: false,
     isListening: false,
   });
+  const [wakeMicEnabled, setWakeMicEnabled] = useState(
+    () => typeof window === 'undefined' || window.localStorage?.getItem('rw_ai_wake_mic_enabled') !== 'false'
+  );
   const [voiceNotice, setVoiceNotice] = useState('');
   const [speechState, setSpeechState] = useState(
     /** @type {{ state: string, messageIndex: number | null, voiceName?: string | null, voiceLang?: string | null }} */ ({
@@ -558,11 +561,16 @@ const AutomationCenter = ({
         setWakeStatus((prev) => ({ ...prev, ...e.detail }));
       }
     };
+    const handleWakeMicToggle = (e) => {
+      setWakeMicEnabled(e?.detail?.enabled !== false);
+    };
     window.addEventListener('rw-wake-chat-sync', handleWakeSync);
     window.addEventListener('rw-wake-status', handleWakeStatus);
+    window.addEventListener('rw-wake-mic-toggle', handleWakeMicToggle);
     return () => {
       window.removeEventListener('rw-wake-chat-sync', handleWakeSync);
       window.removeEventListener('rw-wake-status', handleWakeStatus);
+      window.removeEventListener('rw-wake-mic-toggle', handleWakeMicToggle);
     };
   }, [sessionKey]);
 
@@ -914,6 +922,37 @@ const AutomationCenter = ({
                 ))}
               </select>
             )
+          )}
+
+          {(voiceSupport.speechRecognition || audioRecorderSupport.supported) && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = !wakeMicEnabled;
+                setWakeMicEnabled(next);
+                try {
+                  localStorage.setItem('rw_ai_wake_mic_enabled', String(next));
+                } catch {}
+                window.dispatchEvent(new CustomEvent('rw-wake-mic-toggle', { detail: { enabled: next } }));
+              }}
+              aria-pressed={wakeMicEnabled}
+              aria-label={wakeMicEnabled ? 'Turn off AI wake microphone' : 'Turn on AI wake microphone'}
+              title={wakeMicEnabled ? 'AI Wake Mic: On (click to turn off)' : 'AI Wake Mic: Off (click to turn on)'}
+              className={`inline-flex items-center gap-2 pl-3 pr-1.5 py-1 rounded-full text-xs font-medium border backdrop-blur-md transition-all ${wakeMicEnabled
+                ? 'text-white bg-[#0b1119]/80 border-emerald-400/35 hover:bg-white/[0.12]'
+                : 'text-slate-400 bg-[#0b1119]/65 border-white/15 hover:bg-white/[0.1] hover:text-slate-200'
+                }`}
+            >
+              <span className="hidden md:inline">{wakeMicEnabled ? 'AI Mic On' : 'AI Mic Off'}</span>
+              <span
+                className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${wakeMicEnabled
+                  ? 'bg-emerald-400 text-neutral-950 shadow-[0_0_12px_rgba(52,211,153,0.5)]'
+                  : 'bg-white/10 text-slate-300'
+                  }`}
+              >
+                {wakeMicEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+              </span>
+            </button>
           )}
 
           {voiceSupport.speechSynthesis && (

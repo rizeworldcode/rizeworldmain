@@ -26,7 +26,9 @@ import {
   Building2,
   MessageCircle,
   Sparkles,
-  AlertCircle
+  AlertCircle,
+  Mic,
+  MicOff
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { changeAdminPassword, getLeadReminders, getSalaryLockStatus, toggleSalaryLock } from '../../api';
@@ -189,6 +191,27 @@ const Header = ({ onMenuClick, theme, toggleTheme, onLogout, adminEmail }) => {
     if (isToday) return `Today at ${timeStr}`;
     if (isOverdue) return `Overdue (${dateStrFormatted}, ${timeStr})`;
     return `${dateStrFormatted} at ${timeStr}`;
+  };
+
+  const [wakeMicEnabled, setWakeMicEnabled] = useState(
+    () => typeof window === 'undefined' || window.localStorage?.getItem('rw_ai_wake_mic_enabled') !== 'false'
+  );
+
+  useEffect(() => {
+    const handleWakeMicToggle = (e) => {
+      setWakeMicEnabled(e?.detail?.enabled !== false);
+    };
+    window.addEventListener('rw-wake-mic-toggle', handleWakeMicToggle);
+    return () => window.removeEventListener('rw-wake-mic-toggle', handleWakeMicToggle);
+  }, []);
+
+  const handleToggleWakeMic = () => {
+    const next = !wakeMicEnabled;
+    setWakeMicEnabled(next);
+    try {
+      localStorage.setItem('rw_ai_wake_mic_enabled', String(next));
+    } catch {}
+    window.dispatchEvent(new CustomEvent('rw-wake-mic-toggle', { detail: { enabled: next } }));
   };
 
   const activeReminderList = useMemo(() => {
@@ -577,6 +600,22 @@ const Header = ({ onMenuClick, theme, toggleTheme, onLogout, adminEmail }) => {
               )}
             </AnimatePresence>
           </div>
+
+          {/* AI Wake Mic On/Off Toggle */}
+          <button
+            type="button"
+            onClick={handleToggleWakeMic}
+            aria-pressed={wakeMicEnabled}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition-all shadow-sm cursor-pointer ${
+              wakeMicEnabled
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/40'
+                : 'bg-black/5 dark:bg-white/5 border-gray-200 dark:border-white/10 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
+            }`}
+            title={wakeMicEnabled ? 'AI Wake Mic: ON (Click to turn off)' : 'AI Wake Mic: OFF (Click to turn on)'}
+          >
+            {wakeMicEnabled ? <Mic size={15} /> : <MicOff size={15} />}
+            <span className="hidden lg:inline">{wakeMicEnabled ? 'AI Mic On' : 'AI Mic Off'}</span>
+          </button>
 
           {/* 1-Click Staff Salary Lock Toggle */}
           <button 

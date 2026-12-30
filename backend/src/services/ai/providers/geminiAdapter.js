@@ -368,9 +368,12 @@ function createGeminiAdapter({ sdkClientFactory = createDefaultSdkClient } = {})
     const sanitizedHistory = sanitizeHistory(history);
     const base64Audio = audioBuffer.toString('base64');
     const audioPrompt = [
-      'Listen to the attached admin voice recording (which may be in English, Hindi, or Hinglish) and respond directly to the request.',
+      'Listen carefully to the attached Indian admin voice recording. The speaker naturally mixes Hindi, Hinglish (Hindi words in Roman/Devanagari + English business terms), and Indian English.',
+      'Common business vocabulary you may hear: RizeWorld, clients, company leads, salary sheet, staff/employees, attendance, clock in, clock out, advance, pending payments, revenue, wallet, transactions, today assigned work, delay work, hearings, costs, reels, posts, shoots, confirm, cancel.',
+      'Examples of Hinglish phrasing: "aaj ka revenue batao", "Teeva ka pending kitna hai", "Vikash ki salary update karo", "salary sheet kholo", "haan confirm karo", "nahi cancel karo".',
+      'Understand the full intent accurately—do not misinterpret Hindi words like "mera", "aaj", "kitna", "kholo", "dikhao", "karo" as unrelated English words.',
       languageHint ? `Preferred language hint: ${String(languageHint).slice(0, 20)}.` : '',
-      'If the audio is silent or unintelligible, politely ask the admin to repeat their request.',
+      'Respond concisely and directly to the request (calling the appropriate tools when needed). If the audio is genuinely silent or completely unintelligible, politely ask the admin to repeat their request.',
     ]
       .filter(Boolean)
       .join(' ');

@@ -3,6 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import {
   sendAiChatMessage,
   sendVoiceInteraction,
+  confirmAiCrmAction,
+  cancelAiCrmAction,
+  confirmAiOperation,
+  cancelAiOperation,
   getVoiceTtsStatus,
   synthesizeVoiceSpeech,
 } from '../../api';
@@ -24,7 +28,11 @@ import {
   saveChatSession,
 } from './chatSessionStore';
 import { resolveNavigationTargetRoute } from './automationNavigation';
-import { parseWakeWordTranscript, isSleepCommand } from './wakeWordMatcher';
+import {
+  parseWakeWordTranscript,
+  isSleepCommand,
+  parseVoiceConfirmationCommand,
+} from './wakeWordMatcher';
 
 const WAKE_GREETING_REPLY = 'Hello sir, what can I help you?';
 
@@ -55,6 +63,9 @@ const GlobalWakeAssistant = ({
   const isRecordingAudioRef = useRef(false);
   const hasAudioActivityRef = useRef(false);
   const externalMicBusyRef = useRef(false);
+  const wakeMicEnabledRef = useRef(
+    typeof window === 'undefined' || window.localStorage?.getItem('rw_ai_wake_mic_enabled') !== 'false'
+  );
   const permissionBlockedRef = useRef(false);
   const unmountedRef = useRef(false);
   const restartTimerRef = useRef(null);
@@ -99,6 +110,37 @@ const GlobalWakeAssistant = ({
       wakeInterimTimerRef.current = null;
     }
   }, []);
+
+  const getLatestPendingConfirmation = useCallback(() => {
+    const msgs = loadChatSession(sessionKey) || [];
+    for (let i = msgs.length - 1; i >= 0; i -= 1) {
+      const m = msgs[i];
+      if (m?.pendingConfirmation?.confirmationId && m?.confirmationState === 'pending') {
+        return m.pendingConfirmation;
+      }
+    }
+    return null;
+  }, [sessionKey]);
+
+  const updateSessionConfirmation = useCallback(
+    (confirmationId, confirmationState, confirmationMessage) => {
+      const current = loadChatSession(sessionKey) || [];
+      const next = current.map((m) =>
+        m?.pendingConfirmation?.confirmationId === confirmationId
+          ? { ...m, confirmationState, confirmationMessage }
+          : m
+      );
+      saveChatSession(sessionKey, next);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('rw-wake-chat-sync', {
+            detail: { sessionKey, messages: next },
+          })
+        );
+      }
+    },
+    [sessionKey]
+  );
 
   const appendSessionMessage = useCallback(
     (msg) => {
@@ -147,6 +189,7 @@ const GlobalWakeAssistant = ({
       clearInactivityTimer();
       if (
         unmountedRef.current ||
+        !wakeMicEnabledRef.current ||
         permissionBlockedRef.current ||
         isSpeakingRef.current ||
         isThinkingRef.current ||
@@ -157,6 +200,7 @@ const GlobalWakeAssistant = ({
       restartTimerRef.current = setTimeout(async () => {
         if (
           unmountedRef.current ||
+          !wakeMicEnabledRef.current ||
           permissionBlockedRef.current ||
           isSpeakingRef.current ||
           isThinkingRef.current ||
@@ -165,7 +209,8 @@ const GlobalWakeAssistant = ({
           return;
         }
 
-        if (modeRef.current === 'active' && audioRecorderSupport.supported && audioRecorderRef.current) {
+        const hasPending = Boolean(getLatestPendingConfirmation());
+        if (modeRef.current === 'active' && !hasPending && audioRecorderSupport.supported && audioRecorderRef.current) {
           recognitionRef.current?.abort();
           if (audioRecorderRef.current.getState() === 'idle') {
             hasAudioActivityRef.current = false;
@@ -310,6 +355,7 @@ const GlobalWakeAssistant = ({
         if (res && res.success && res.data?.reply) {
           const replyText = res.data.reply;
           const action = res.data.action || null;
+          const pendingConfirmation = res.data.pendingConfirmation || null;
 
           appendSessionMessage({
             role: 'model',
@@ -317,6 +363,9 @@ const GlobalWakeAssistant = ({
             intent: res.data.intent || null,
             toolsUsed: Array.isArray(res.data.toolsUsed) ? res.data.toolsUsed : [],
             action,
+            pendingConfirmation,
+            confirmationState: pendingConfirmation ? 'pending' : null,
+            confirmationMessage: '',
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           });
 
@@ -337,7 +386,11 @@ const GlobalWakeAssistant = ({
           isThinkingRef.current = false;
           modeRef.current = 'active';
           silentTimeoutsRef.current = 0;
-          await speakText(replyText);
+          await speakText(
+            pendingConfirmation
+              ? `${replyText} Say confirm to proceed or cancel to abort.`
+              : replyText
+          );
         } else {
           isThinkingRef.current = false;
           emitStatus('');
@@ -400,6 +453,7 @@ const GlobalWakeAssistant = ({
         if (res && res.success && res.data?.reply) {
           const replyText = res.data.reply;
           const action = res.data.action || null;
+          const pendingConfirmation = res.data.pendingConfirmation || null;
 
           appendSessionMessage({
             role: 'model',
@@ -407,6 +461,9 @@ const GlobalWakeAssistant = ({
             intent: res.data.intent || null,
             toolsUsed: Array.isArray(res.data.toolsUsed) ? res.data.toolsUsed : [],
             action,
+            pendingConfirmation,
+            confirmationState: pendingConfirmation ? 'pending' : null,
+            confirmationMessage: '',
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           });
 
@@ -427,7 +484,11 @@ const GlobalWakeAssistant = ({
           isThinkingRef.current = false;
           modeRef.current = 'active';
           silentTimeoutsRef.current = 0;
-          await speakText(replyText);
+          await speakText(
+            pendingConfirmation
+              ? `${replyText} Say confirm to proceed or cancel to abort.`
+              : replyText
+          );
         } else {
           isThinkingRef.current = false;
           emitStatus('');
@@ -487,6 +548,58 @@ const GlobalWakeAssistant = ({
       }
 
       if (modeRef.current === 'active') {
+        const pending = getLatestPendingConfirmation();
+        if (pending) {
+          const decision = parseVoiceConfirmationCommand(text);
+          if (decision === 'confirm' || decision === 'cancel') {
+            isThinkingRef.current = true;
+            stopRecognition();
+            emitStatus('');
+
+            const isCrmOp = ['CRM_CREATE_LEAD', 'CRM_UPDATE_LEAD', 'CRM_DELETE_LEAD'].includes(
+              pending.operation
+            );
+
+            try {
+              const res =
+                decision === 'confirm'
+                  ? isCrmOp
+                    ? await confirmAiCrmAction(pending.confirmationId)
+                    : await confirmAiOperation(pending.confirmationId)
+                  : isCrmOp
+                    ? await cancelAiCrmAction(pending.confirmationId)
+                    : await cancelAiOperation(pending.confirmationId);
+
+              if (res && res.success) {
+                const msg =
+                  res.data?.message ||
+                  (decision === 'confirm'
+                    ? 'Done sir, operation completed.'
+                    : 'Cancelled sir.');
+                updateSessionConfirmation(
+                  pending.confirmationId,
+                  decision === 'confirm' ? 'confirmed' : 'cancelled',
+                  msg
+                );
+                isThinkingRef.current = false;
+                await speakText(msg);
+                return;
+              }
+              const errMsg = res?.message || 'Unable to process confirmation.';
+              updateSessionConfirmation(pending.confirmationId, 'error', errMsg);
+              isThinkingRef.current = false;
+              await speakText(errMsg);
+              return;
+            } catch (err) {
+              const errMsg = err?.message || 'Confirmation request failed.';
+              updateSessionConfirmation(pending.confirmationId, 'error', errMsg);
+              isThinkingRef.current = false;
+              await speakText(errMsg);
+              return;
+            }
+          }
+        }
+
         if (isSleepCommand(text)) {
           modeRef.current = 'standby';
           silentTimeoutsRef.current = 0;
@@ -505,7 +618,15 @@ const GlobalWakeAssistant = ({
         await handleVoiceQuery(text);
       }
     },
-    [appendSessionMessage, clearWakeInterimTimer, emitStatus, handleVoiceQuery, speakText]
+    [
+      appendSessionMessage,
+      clearWakeInterimTimer,
+      emitStatus,
+      getLatestPendingConfirmation,
+      handleVoiceQuery,
+      speakText,
+      updateSessionConfirmation,
+    ]
   );
 
   const handleInterimTranscript = useCallback(
@@ -530,6 +651,8 @@ const GlobalWakeAssistant = ({
 
       if (modeRef.current === 'active') {
         clearWakeInterimTimer();
+        const isPendingConfirm =
+          Boolean(getLatestPendingConfirmation()) && Boolean(parseVoiceConfirmationCommand(text));
         wakeInterimTimerRef.current = setTimeout(() => {
           if (
             !unmountedRef.current &&
@@ -539,10 +662,10 @@ const GlobalWakeAssistant = ({
           ) {
             finalCallbackRef.current?.(text);
           }
-        }, 1800);
+        }, isPendingConfirm ? 600 : 1800);
       }
     },
-    [clearWakeInterimTimer, emitStatus]
+    [clearWakeInterimTimer, emitStatus, getLatestPendingConfirmation]
   );
 
   const audioQueryCallbackRef = useRef(handleVoiceAudioQuery);
@@ -616,6 +739,7 @@ const GlobalWakeAssistant = ({
 
     audioRecorderRef.current = audioRecorderSupport.supported
       ? createAudioRecorderController({
+          silenceConfig: { silenceDurationMs: 1800 },
           onStateChange: (nextState) => {
             if (unmountedRef.current) return;
             isRecordingAudioRef.current = nextState === 'recording' || nextState === 'requesting';
@@ -737,10 +861,26 @@ const GlobalWakeAssistant = ({
     };
     window.addEventListener('rw-voice-lang-change', handleLangChange);
 
+    const handleWakeMicToggle = (e) => {
+      const enabled = e?.detail?.enabled !== false;
+      wakeMicEnabledRef.current = enabled;
+      if (!enabled) {
+        modeRef.current = 'standby';
+        clearWakeInterimTimer();
+        stopRecognition();
+        emitStatus('', 0);
+      } else {
+        permissionBlockedRef.current = false;
+        scheduleRecognitionStart(150);
+      }
+    };
+    window.addEventListener('rw-wake-mic-toggle', handleWakeMicToggle);
+
     // Start immediately if mic permission is already granted, otherwise start on first user gesture
     const tryAutoStart = () => {
       if (
         unmountedRef.current ||
+        !wakeMicEnabledRef.current ||
         permissionBlockedRef.current ||
         isSpeakingRef.current ||
         isThinkingRef.current ||
@@ -775,6 +915,7 @@ const GlobalWakeAssistant = ({
       unmountedRef.current = true;
       window.removeEventListener('rw-automation-mic-state', handleExternalMic);
       window.removeEventListener('rw-voice-lang-change', handleLangChange);
+      window.removeEventListener('rw-wake-mic-toggle', handleWakeMicToggle);
       window.removeEventListener('pointerdown', onFirstGesture);
       window.removeEventListener('keydown', onFirstGesture);
       clearRestartTimer();
