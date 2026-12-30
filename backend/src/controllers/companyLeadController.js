@@ -1,23 +1,8 @@
 const CompanyLead = require('../models/CompanyLead');
 const cache = require('../utils/cache');
+const companyLeadService = require('../services/companyLeadService');
 
-// Helper to calculate the next unique lead ID (e.g. CL-1001, CL-1002...)
-const generateNextLeadId = async () => {
-  try {
-    const lastLead = await CompanyLead.findOne({ unicId: /^CL-\d+$/i }).sort({ createdAt: -1 });
-    if (lastLead && lastLead.unicId) {
-      const match = lastLead.unicId.match(/\d+/);
-      if (match) {
-        const nextNum = parseInt(match[0], 10) + 1;
-        return `CL-${nextNum}`;
-      }
-    }
-    const count = await CompanyLead.countDocuments();
-    return `CL-${1001 + count}`;
-  } catch {
-    return `CL-${Date.now().toString().slice(-4)}`;
-  }
-};
+const generateNextLeadId = companyLeadService.generateNextLeadId;
 
 // GET /api/company-leads/next-id
 exports.getNextUnicId = async (req, res) => {
@@ -121,99 +106,9 @@ exports.getLeadReminders = async (req, res) => {
 // POST /api/company-leads
 exports.createLead = async (req, res) => {
   try {
-    let {
-      unicId,
-      name,
-      companyName,
-      phoneNumber,
-      whatsappNumber,
-      email,
-      address,
-      state,
-      purpose,
-      leadType,
-      leadSource,
-      enquiryDate,
-      leadStatus,
-      leadPersonName,
-      assignedStaffId,
-      lastConversation,
-      nextFollowUpDate,
-      nextAction,
-      lostReason,
-      notes
-    } = req.body;
-
-    if (!name || !name.trim()) {
-      return res.status(400).json({ success: false, message: 'Lead or contact name is required' });
-    }
-
-    if (!phoneNumber || !phoneNumber.trim()) {
-      return res.status(400).json({ success: false, message: 'Phone number is required' });
-    }
-
-    // Auto-generate unique ID if missing
-    if (!unicId || !unicId.trim()) {
-      unicId = await generateNextLeadId();
-    } else {
-      unicId = unicId.trim().toUpperCase();
-      // Check for collision
-      const existing = await CompanyLead.findOne({ unicId });
-      if (existing) {
-        return res.status(400).json({
-          success: false,
-          message: `Lead ID "${unicId}" already exists. Please choose a different unique ID or leave empty to auto-generate.`
-        });
-      }
-    }
-
-    const history = [];
-    if (lastConversation || notes) {
-      history.push({
-        message: lastConversation || notes,
-        action: nextAction || 'Call',
-        nextFollowUpDate: nextFollowUpDate ? new Date(nextFollowUpDate) : null,
-        updatedBy: leadPersonName || (req.user && req.user.name) || 'Admin',
-        date: new Date()
-      });
-    }
-
-    const newLead = new CompanyLead({
-      unicId,
-      name: name.trim(),
-      companyName: companyName ? companyName.trim() : '',
-      phoneNumber: phoneNumber.trim(),
-      whatsappNumber: whatsappNumber ? whatsappNumber.trim() : (phoneNumber ? phoneNumber.trim() : ''),
-      email: email ? email.trim().toLowerCase() : '',
-      address: address ? address.trim() : '',
-      state: state ? state.trim() : '',
-      purpose: purpose ? purpose.trim() : '',
-      leadType: leadType || 'Warm',
-      leadSource: leadSource || 'Website',
-      enquiryDate: enquiryDate ? new Date(enquiryDate) : new Date(),
-      leadStatus: leadStatus || 'New Inquiry',
-      leadPersonName: leadPersonName ? leadPersonName.trim() : '',
-      assignedStaffId: assignedStaffId || null,
-      lastConversation: lastConversation ? lastConversation.trim() : '',
-      nextFollowUpDate: nextFollowUpDate ? new Date(nextFollowUpDate) : null,
-      nextAction: nextAction || 'Call',
-      lostReason: lostReason ? lostReason.trim() : '',
-      notes: notes ? notes.trim() : '',
-      history
+    const newLead = await companyLeadService.createLeadRecord(req.body, {
+      name: (req.user && req.user.name) || 'Admin',
     });
-
-    await newLead.save();
-    cache.flushByPrefix('lead-reminders:');
-
-    // Send notification to the assigned employee's panel (Brand & Date/Time only)
-    if (newLead.assignedStaffId && newLead.nextFollowUpDate) {
-      try {
-        const { notifyLeadAssignedStaff } = require('../utils/notificationService');
-        await notifyLeadAssignedStaff(newLead);
-      } catch (notifErr) {
-        console.error('Error notifying assigned staff for lead creation:', notifErr);
-      }
-    }
 
     return res.status(201).json({
       success: true,
@@ -228,9 +123,9 @@ exports.createLead = async (req, res) => {
         message: 'A lead with this Unique ID or information already exists.'
       });
     }
-    return res.status(500).json({
+    return res.status(error?.statusCode || 500).json({
       success: false,
-      message: 'Failed to create lead',
+      message: error.message || 'Failed to create lead',
       error: error.message
     });
   }
@@ -348,49 +243,9 @@ exports.getLeadById = async (req, res) => {
 // PUT /api/company-leads/:id
 exports.updateLead = async (req, res) => {
   try {
-    const { id } = req.params;
-    const existingLead = await CompanyLead.findById(id);
-
-    if (!existingLead) {
-      return res.status(404).json({ success: false, message: 'Lead not found' });
-    }
-
-    const updates = { ...req.body };
-
-    // Record follow-up message update in history if provided
-    if (updates.newConversationMessage || (updates.lastConversation && updates.lastConversation !== existingLead.lastConversation)) {
-      const msg = updates.newConversationMessage || updates.lastConversation;
-      existingLead.history.unshift({
-        message: msg,
-        action: updates.nextAction || existingLead.nextAction,
-        nextFollowUpDate: updates.nextFollowUpDate ? new Date(updates.nextFollowUpDate) : existingLead.nextFollowUpDate,
-        updatedBy: updates.leadPersonName || (req.user && req.user.name) || 'Admin',
-        date: new Date()
-      });
-    }
-
-    Object.assign(existingLead, updates);
-    await existingLead.save();
-    cache.flushByPrefix('lead-reminders:');
-
-    // Send notification to the assigned employee's panel (Brand & Date/Time only)
-    if (existingLead.assignedStaffId && existingLead.nextFollowUpDate && existingLead.leadStatus !== 'Converted' && existingLead.leadStatus !== 'Lost') {
-      try {
-        const { notifyLeadAssignedStaff } = require('../utils/notificationService');
-        await notifyLeadAssignedStaff(existingLead);
-      } catch (notifErr) {
-        console.error('Error notifying assigned staff for lead update:', notifErr);
-      }
-    } else if (existingLead.leadStatus === 'Converted' || existingLead.leadStatus === 'Lost') {
-      try {
-        const Notification = require('../models/Notification');
-        const cache = require('../utils/cache');
-        await Notification.deleteMany({ leadId: existingLead._id });
-        cache.flushByPrefix('notifications:');
-      } catch (notifErr) {
-        console.error('Error removing notifications for converted/lost lead:', notifErr);
-      }
-    }
+    const existingLead = await companyLeadService.updateLeadRecord(req.params.id, req.body, {
+      name: (req.user && req.user.name) || 'Admin',
+    });
 
     return res.status(200).json({
       success: true,
@@ -399,9 +254,9 @@ exports.updateLead = async (req, res) => {
     });
   } catch (error) {
     console.error('Error updating lead:', error);
-    return res.status(500).json({
+    return res.status(error?.statusCode || 500).json({
       success: false,
-      message: 'Failed to update lead',
+      message: error.message || 'Failed to update lead',
       error: error.message
     });
   }
@@ -410,23 +265,7 @@ exports.updateLead = async (req, res) => {
 // DELETE /api/company-leads/:id
 exports.deleteLead = async (req, res) => {
   try {
-    const { id } = req.params;
-    const deleted = await CompanyLead.findByIdAndDelete(id);
-
-    if (!deleted) {
-      return res.status(404).json({ success: false, message: 'Lead not found' });
-    }
-
-    cache.flushByPrefix('lead-reminders:');
-
-    try {
-      const Notification = require('../models/Notification');
-      const cache = require('../utils/cache');
-      await Notification.deleteMany({ leadId: id });
-      cache.flushByPrefix('notifications:');
-    } catch (notifErr) {
-      console.error('Error removing notifications for deleted lead:', notifErr);
-    }
+    await companyLeadService.deleteLeadRecord(req.params.id);
 
     return res.status(200).json({
       success: true,
@@ -434,9 +273,9 @@ exports.deleteLead = async (req, res) => {
     });
   } catch (error) {
     console.error('Error deleting lead:', error);
-    return res.status(500).json({
+    return res.status(error?.statusCode || 500).json({
       success: false,
-      message: 'Failed to delete lead',
+      message: error.message || 'Failed to delete lead',
       error: error.message
     });
   }

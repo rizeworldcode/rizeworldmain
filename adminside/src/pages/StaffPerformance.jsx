@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { getAllStaff, getStaffById, BASE_URL } from '../api';
+import { getAllStaff, getStaffById, verifySalarySheetPassword, BASE_URL } from '../api';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowLeft,
@@ -796,16 +796,7 @@ const PerformancePasswordGate = ({ onUnlock }) => {
     setLoading(true);
     setError('');
     try {
-      const token = localStorage.getItem('adminToken');
-      const res = await fetch(`${BASE_URL}/staff/salary-sheet/verify`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
-        },
-        body: JSON.stringify({ password })
-      });
-      const data = await res.json();
+      const data = await verifySalarySheetPassword(password);
       if (data.success) {
         sessionStorage.setItem('salary_unlocked', 'true');
         onUnlock();

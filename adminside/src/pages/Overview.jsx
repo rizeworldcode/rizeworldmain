@@ -6,7 +6,7 @@ import StatsCard from '../components/dashboard/StatsCard';
 import RevenueChart from '../components/dashboard/RevenueChart';
 import RecentClients from '../components/dashboard/RecentClients';
 import StaffList from '../components/dashboard/StaffList';
-import { getDashboardStats, getAllStaff, getSalarySheet, markStaffLeave, getSalaryLockStatus, toggleSalaryLock } from '../api';
+import { getDashboardStats, getAllStaff, getDashboardSalarySummary, markStaffLeave, getSalaryLockStatus, toggleSalaryLock } from '../api';
 import { getAvailableSalaryMonths, getMonthlySalarySummary, getCurrentSalaryCycleMonth } from '../utils/salaryCalculator';
 
 const Overview = ({ onViewClient, onViewStaff }) => {
@@ -46,7 +46,7 @@ const Overview = ({ onViewClient, onViewStaff }) => {
     }
   });
 
-  const [salaryStaffList, setSalaryStaffList] = useState([]);
+  const [salarySummaryData, setSalarySummaryData] = useState(null);
   const [statsLoading, setStatsLoading] = useState(() => !localStorage.getItem('rw_cached_overview_stats'));
   const [staffLoading, setStaffLoading] = useState(() => !localStorage.getItem('rw_cached_overview_staff'));
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
@@ -87,14 +87,14 @@ const Overview = ({ onViewClient, onViewStaff }) => {
       .catch((error) => console.error('Error fetching staff list:', error))
       .finally(() => setStaffLoading(false));
 
-    // 3. Fetch full salary sheet data (with full clock, attendance, and role data) for accurate salary calculations
-    getSalarySheet(true)
+    // 3. Fetch aggregate monthly salary summary (doesn't require Salary Sheet password gate)
+    getDashboardSalarySummary()
       .then((salaryRes) => {
-        if (salaryRes && salaryRes.success && Array.isArray(salaryRes.data)) {
-          setSalaryStaffList(salaryRes.data);
+        if (salaryRes && salaryRes.success && salaryRes.data) {
+          setSalarySummaryData(salaryRes.data);
         }
       })
-      .catch((error) => console.error('Error fetching salary sheet for overview:', error));
+      .catch((error) => console.error('Error fetching salary summary for overview:', error));
 
     // 4. Fetch salary lock status
     getSalaryLockStatus()
@@ -133,15 +133,19 @@ const Overview = ({ onViewClient, onViewStaff }) => {
     }
   };
 
-  const staffForSalary = salaryStaffList.length > 0 ? salaryStaffList : staffList;
-
   const availableSalaryMonths = useMemo(() => {
-    return getAvailableSalaryMonths(staffForSalary);
-  }, [staffForSalary]);
+    if (Array.isArray(salarySummaryData?.availableMonths) && salarySummaryData.availableMonths.length > 0) {
+      return salarySummaryData.availableMonths;
+    }
+    return getAvailableSalaryMonths(staffList);
+  }, [salarySummaryData, staffList]);
 
   const monthlySalarySummary = useMemo(() => {
-    return getMonthlySalarySummary(staffForSalary, selectedSalaryMonth);
-  }, [staffForSalary, selectedSalaryMonth]);
+    if (salarySummaryData?.summariesByMonth?.[selectedSalaryMonth]) {
+      return salarySummaryData.summariesByMonth[selectedSalaryMonth];
+    }
+    return getMonthlySalarySummary(staffList, selectedSalaryMonth);
+  }, [salarySummaryData, staffList, selectedSalaryMonth]);
 
   const salaryPaidPercentage = useMemo(() => {
     if (!monthlySalarySummary.totalPayable || monthlySalarySummary.totalPayable === 0) return '0%';

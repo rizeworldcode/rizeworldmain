@@ -27,20 +27,21 @@ const COLORS = [
 const CustomTooltip = ({ active, payload, data }) => {
   if (active && payload && payload.length > 0 && Array.isArray(data) && data.length > 0) {
     const dataItem = payload[0]?.payload || {};
-    const { name = 'Unknown', revenue = 0 } = dataItem;
-    const total = data.reduce((acc, curr) => acc + (curr?.revenue || 0), 0);
-    const percentage = total > 0 ? ((revenue / total) * 100).toFixed(1) : 0;
+    const displayName = dataItem.name || dataItem.label || 'Unknown';
+    const chartVal = Number(dataItem.chartValue ?? dataItem.income ?? dataItem.revenue ?? 0);
+    const total = data.reduce((acc, curr) => acc + (Number(curr?.chartValue ?? curr?.income ?? curr?.revenue) || 0), 0);
+    const percentage = total > 0 ? ((chartVal / total) * 100).toFixed(1) : 0;
 
     return (
       <div className="glass-card p-4 rounded-xl border border-gray-200 dark:border-white/10 shadow-2xl backdrop-blur-2xl">
-        <p className="text-gray-500 dark:text-gray-400 text-xs font-medium mb-2">{name}</p>
+        <p className="text-gray-500 dark:text-gray-400 text-xs font-medium mb-2">{displayName}</p>
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between gap-8">
             <div className="flex items-center gap-2">
               <div className="w-2 h-2 rounded-full" style={{ backgroundColor: dataItem.fill || payload[0]?.color || COLORS[0] }} />
               <span className="text-gray-400 dark:text-gray-500 text-[10px] uppercase tracking-wider font-medium">Revenue</span>
             </div>
-            <span className="text-gray-900 dark:text-white font-bold">₹{(revenue || 0).toLocaleString('en-IN')}</span>
+            <span className="text-gray-900 dark:text-white font-bold">₹{chartVal.toLocaleString('en-IN')}</span>
           </div>
           <div className="flex items-center justify-between gap-8">
             <span className="text-gray-400 dark:text-gray-500 text-[10px] uppercase tracking-wider font-medium">Contribution</span>
@@ -105,6 +106,22 @@ const RevenueChart = () => {
     fetchRevenueData(timeRange);
   }, [timeRange]);
 
+  const activeChartData = Array.isArray(data)
+    ? data
+        .map((item) => {
+          const displayName = item?.name || item?.label || 'N/A';
+          const incomeVal = Number(item?.income) || 0;
+          const revenueVal = Number(item?.revenue) || 0;
+          const chartValue = incomeVal > 0 ? incomeVal : Math.max(0, revenueVal);
+          return {
+            ...item,
+            name: displayName,
+            chartValue,
+          };
+        })
+        .filter((item) => item.chartValue > 0)
+    : [];
+
   return (
     <div className="glass-card p-4 sm:p-6 rounded-2xl h-full flex flex-col transition-colors">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6 sm:mb-8">
@@ -134,7 +151,7 @@ const RevenueChart = () => {
         <div className="flex-1 flex items-center justify-center min-h-[250px] sm:min-h-[350px]">
           <div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto"></div>
         </div>
-      ) : data.length === 0 || data.every(item => item.revenue === 0) ? (
+      ) : activeChartData.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center min-h-[250px] sm:min-h-[350px]">
           <div className="w-20 h-20 mb-4 rounded-2xl bg-gray-100 dark:bg-white/10 flex items-center justify-center">
             <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#64748b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -152,18 +169,18 @@ const RevenueChart = () => {
             <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
               <PieChart>
                 <Pie
-                  data={data}
+                  data={activeChartData}
                   cx="50%"
                   cy="50%"
                   innerRadius={isMobile ? 60 : 85}
                   outerRadius={isMobile ? 80 : 120}
                   paddingAngle={5}
-                  dataKey="revenue"
+                  dataKey="chartValue"
                   animationBegin={0}
                   animationDuration={1500}
                   animationEasing="ease-out"
                 >
-                  {Array.isArray(data) && data.map((item, index) => (
+                  {activeChartData.map((item, index) => (
                     <Cell 
                       key={item?.name || `cell-${index}`} 
                       fill={COLORS[index % COLORS.length]}
@@ -172,7 +189,7 @@ const RevenueChart = () => {
                     />
                   ))}
                 </Pie>
-                <Tooltip content={(props) => <CustomTooltip {...props} data={data} />} />
+                <Tooltip content={(props) => <CustomTooltip {...props} data={activeChartData} />} />
               </PieChart>
             </ResponsiveContainer>
             
@@ -209,12 +226,15 @@ const RevenueChart = () => {
           </div>
 
           <div className="mt-4 sm:mt-6 grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2">
-            {Array.isArray(data) && data.slice(0, 6).map((item, index) => (
-              <div key={item?.name || `legend-${index}`} className="flex items-center gap-1.5">
-                <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: COLORS[index % COLORS.length] }} />
-                <span className="text-[10px] font-bold text-gray-500 dark:text-gray-400 uppercase truncate">{item?.name || 'N/A'}</span>
-              </div>
-            ))}
+            {activeChartData
+              .map((item, index) => ({ item, color: COLORS[index % COLORS.length] }))
+              .slice(-6)
+              .map(({ item, color }, idx) => (
+                <div key={item?.name || `legend-${idx}`} className="flex items-center gap-1.5">
+                  <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                  <span className="text-[10px] font-bold text-gray-500 dark:text-gray-400 uppercase truncate">{item?.name || item?.label || 'N/A'}</span>
+                </div>
+              ))}
           </div>
         </>
       )}

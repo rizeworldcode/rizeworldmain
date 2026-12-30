@@ -1,6 +1,7 @@
 const Client = require('../models/Client');
 const OldClient = require('../models/OldClient');
 const cache = require('../utils/cache');
+const clientAccountService = require('../services/clientAccountService');
 
 // Helper to parse work detail into tasks
 const parseWorkDetailToTasks = (workDetail) => {
@@ -115,17 +116,7 @@ const checkAndTransferCompletedClients = async () => {
 exports.checkAndTransferCompletedClients = checkAndTransferCompletedClients;
 
 
-const normalizeDepartmentAmounts = (raw) => {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const cleaned = {};
-  for (const [dept, val] of Object.entries(raw)) {
-    const num = Number(val);
-    if (dept && Number.isFinite(num) && num >= 0) {
-      cleaned[dept] = num;
-    }
-  }
-  return cleaned;
-};
+const normalizeDepartmentAmounts = (raw) => clientAccountService.normalizeDepartmentAmounts(raw);
 
 exports.createClient = async (req, res) => {
   try {
@@ -142,7 +133,7 @@ exports.createClient = async (req, res) => {
       deadline 
     } = req.body;
 
-    const total = parseFloat(totalAmount) || 0;
+    const { totalAmount: total, pendingAmount } = clientAccountService.computeInitialBalances(totalAmount, 0);
     const generatedTasks = parseWorkDetailToTasks(workDetail);
     const normalizedDeptAmounts = normalizeDepartmentAmounts(departmentAmounts);
 
@@ -152,10 +143,10 @@ exports.createClient = async (req, res) => {
       phone,
       workDetail,
       totalPrice: total,
-      pendingAmount: total,
+      pendingAmount,
       package,
       department,
-      ...(normalizedDeptAmounts ? { departmentAmounts: normalizedDeptAmounts } : {}),
+      ...(Object.keys(normalizedDeptAmounts).length > 0 ? { departmentAmounts: normalizedDeptAmounts } : {}),
       startDate: startDate ? new Date(startDate) : new Date(),
       deadline: deadline ? new Date(deadline) : null,
       status: req.body.status || 'Present',
@@ -265,9 +256,9 @@ exports.getClientById = async (req, res) => {
           email: oldClientDoc.email,
           phone: oldClientDoc.phone,
           workDetail: oldClientDoc.workDetail || oldClientDoc.projectDetail,
-          totalPrice: oldClientDoc.totalAmount || 0,
-          paidAmount: oldClientDoc.paidAmount || 0,
-          pendingAmount: Math.max(0, (oldClientDoc.totalAmount || 0) - (oldClientDoc.paidAmount || 0)),
+          totalPrice: clientAccountService.calculateAccountSummary(oldClientDoc, { modelName: 'OldClient' }).totalAmount,
+          paidAmount: clientAccountService.calculateAccountSummary(oldClientDoc, { modelName: 'OldClient' }).netPaid,
+          pendingAmount: clientAccountService.calculateAccountSummary(oldClientDoc, { modelName: 'OldClient' }).pendingAmount,
           startDate: oldClientDoc.startDate,
           deadline: oldClientDoc.deliveredDate,
           department: oldClientDoc.department || 'Completed Project',
@@ -396,8 +387,9 @@ exports.updateClient = async (req, res) => {
     if (totalAmount !== undefined || totalPrice !== undefined) {
       const nextTotal = parseFloat(totalAmount ?? totalPrice);
       if (!Number.isNaN(nextTotal)) {
-        client.totalPrice = nextTotal;
-        client.pendingAmount = Math.max(nextTotal - (client.paidAmount || 0), 0);
+        const balances = clientAccountService.computeInitialBalances(nextTotal, client.paidAmount || 0);
+        client.totalPrice = balances.totalAmount;
+        client.pendingAmount = balances.pendingAmount;
       }
     }
 
@@ -502,12 +494,13 @@ exports.renewClientPackage = async (req, res) => {
     if (!client) {
       const oldClientDoc = await OldClient.findById(clientId);
       if (oldClientDoc) {
+        const oldSummary = clientAccountService.calculateAccountSummary(oldClientDoc, { modelName: 'OldClient' });
         const historyEntry = {
           package: oldClientDoc.package || 'Old Client',
           workDetail: oldClientDoc.workDetail || oldClientDoc.projectDetail,
-          totalPrice: oldClientDoc.totalAmount || 0,
-          paidAmount: oldClientDoc.paidAmount || 0,
-          pendingAmount: Math.max(0, (oldClientDoc.totalAmount || 0) - (oldClientDoc.paidAmount || 0)),
+          totalPrice: oldSummary.totalAmount,
+          paidAmount: oldSummary.netPaid,
+          pendingAmount: oldSummary.pendingAmount,
           startDate: oldClientDoc.startDate,
           deadline: oldClientDoc.deliveredDate,
           tasks: (oldClientDoc.tasks && oldClientDoc.tasks.length > 0)
@@ -534,11 +527,12 @@ exports.renewClientPackage = async (req, res) => {
 
           const generatedTasks = parseWorkDetailToTasks(workDetail);
 
+          const renewedBalances = clientAccountService.computeInitialBalances(totalAmount, 0);
           existingActive.package = package;
           existingActive.workDetail = workDetail;
-          existingActive.totalPrice = parseFloat(totalAmount) || 0;
-          existingActive.pendingAmount = parseFloat(totalAmount) || 0;
-          existingActive.paidAmount = 0;
+          existingActive.totalPrice = renewedBalances.totalAmount;
+          existingActive.pendingAmount = renewedBalances.pendingAmount;
+          existingActive.paidAmount = renewedBalances.paidAmount;
           existingActive.startDate = startDate ? new Date(startDate) : new Date();
           existingActive.deadline = deadline ? new Date(deadline) : null;
           existingActive.status = 'Present';
@@ -564,6 +558,7 @@ exports.renewClientPackage = async (req, res) => {
 
         const generatedTasks = parseWorkDetailToTasks(workDetail);
 
+        const activeBalances = clientAccountService.computeInitialBalances(totalAmount, 0);
         const activeClient = new Client({
           _id: oldClientDoc._id,
           name: oldClientDoc.name,
@@ -572,9 +567,9 @@ exports.renewClientPackage = async (req, res) => {
           department: oldClientDoc.department || 'SEO',
           package: package,
           workDetail: workDetail,
-          totalPrice: parseFloat(totalAmount) || 0,
-          pendingAmount: parseFloat(totalAmount) || 0,
-          paidAmount: 0,
+          totalPrice: activeBalances.totalAmount,
+          pendingAmount: activeBalances.pendingAmount,
+          paidAmount: activeBalances.paidAmount,
           startDate: startDate ? new Date(startDate) : new Date(),
           deadline: deadline ? new Date(deadline) : null,
           status: 'Present',
@@ -626,13 +621,14 @@ exports.renewClientPackage = async (req, res) => {
       status: 'Completed'
     }));
 
+    const activeSummary = clientAccountService.calculateAccountSummary(client, { modelName: 'Client' });
     const historyEntry = {
       package: client.package || 'Service Package',
       workDetail: client.workDetail,
-      totalPrice: client.totalPrice || 0,
+      totalPrice: activeSummary.totalAmount,
       departmentAmounts: client.departmentAmounts || {},
-      paidAmount: client.paidAmount || 0,
-      pendingAmount: client.pendingAmount !== undefined ? client.pendingAmount : Math.max(0, (client.totalPrice || 0) - (client.paidAmount || 0)),
+      paidAmount: activeSummary.netPaid,
+      pendingAmount: activeSummary.pendingAmount,
       startDate: client.startDate || client.createdAt || new Date(),
       deadline: client.deadline || new Date(),
       tasks: pastTasks,
@@ -648,12 +644,13 @@ exports.renewClientPackage = async (req, res) => {
     const oldDoc = await OldClient.findOne({ name: new RegExp(`^${client.name.trim()}$`, 'i') });
     let extraOldHistory = [];
     if (oldDoc) {
+      const oldDocSummary = clientAccountService.calculateAccountSummary(oldDoc, { modelName: 'OldClient' });
       const oldRootHistoryEntry = {
         package: oldDoc.package || 'Old Client',
         workDetail: oldDoc.workDetail || oldDoc.projectDetail,
-        totalPrice: oldDoc.totalAmount || 0,
-        paidAmount: oldDoc.paidAmount || 0,
-        pendingAmount: Math.max(0, (oldDoc.totalAmount || 0) - (oldDoc.paidAmount || 0)),
+        totalPrice: oldDocSummary.totalAmount,
+        paidAmount: oldDocSummary.netPaid,
+        pendingAmount: oldDocSummary.pendingAmount,
         startDate: oldDoc.startDate,
         deadline: oldDoc.deliveredDate,
         tasks: (oldDoc.tasks && oldDoc.tasks.length > 0)
@@ -672,14 +669,15 @@ exports.renewClientPackage = async (req, res) => {
     const currentHistory = Array.isArray(client.history) ? client.history : [];
     const combinedHistory = [...extraOldHistory, ...currentHistory, historyEntry];
 
+    const renewCycleBalances = clientAccountService.computeInitialBalances(totalAmount, 0);
     const updatedClient = await Client.findByIdAndUpdate(
       clientId,
       {
         package,
         workDetail,
-        totalPrice: parseFloat(totalAmount),
-        pendingAmount: parseFloat(totalAmount),
-        paidAmount: 0,
+        totalPrice: renewCycleBalances.totalAmount,
+        pendingAmount: renewCycleBalances.pendingAmount,
+        paidAmount: renewCycleBalances.paidAmount,
         departmentAmounts: normalizeDepartmentAmounts(req.body.departmentAmounts) || {},
         startDate: startDate ? new Date(startDate) : new Date(),
         deadline: deadline ? new Date(deadline) : null,

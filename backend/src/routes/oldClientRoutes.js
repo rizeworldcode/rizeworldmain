@@ -7,9 +7,9 @@ const {
   updateOldClient,
   deleteOldClient
 } = require('../controllers/oldClientController');
-const { protect } = require('../middleware/authMiddleware');
+const { protect, requirePermission } = require('../middleware/authMiddleware');
 
-router.use(protect);
+router.use(protect, requirePermission('clients', { allowStaffRoles: ['admin', 'data analyst'] }));
 
 router.route('/')
   .post(createOldClient)

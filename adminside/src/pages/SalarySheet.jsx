@@ -19,9 +19,7 @@ import {
   Calendar,
   CheckCircle2
 } from 'lucide-react';
-import { BASE_URL } from '../api';
-
-const API_BASE = BASE_URL;
+import { verifySalarySheetPassword, getSalarySheet, clearSalaryVerifyToken } from '../api';
 
 const formatCurrency = (amount) => {
   if (!amount && amount !== 0) return '—';
@@ -60,16 +58,7 @@ const PasswordGate = ({ onUnlock }) => {
     setLoading(true);
     setError('');
     try {
-      const token = localStorage.getItem('adminToken');
-      const res = await fetch(`${API_BASE}/staff/salary-sheet/verify`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
-        },
-        body: JSON.stringify({ password })
-      });
-      const data = await res.json();
+      const data = await verifySalarySheetPassword(password);
       if (data.success) {
         sessionStorage.setItem('salary_unlocked', 'true');
         onUnlock();
@@ -164,16 +153,19 @@ const SalarySheetView = ({ onLock }) => {
     setLoading(true);
     setError('');
     try {
-      const token = localStorage.getItem('adminToken');
-      const res = await fetch(`${API_BASE}/staff/salary-sheet`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {}
-      });
-      const data = await res.json();
+      const data = await getSalarySheet(false);
       if (data.success) {
         setStaff(data.data || []);
         setTotalPayroll(data.totalPayroll || 0);
       } else {
-        setError(data.message || 'Failed to load salary data.');
+        const msg = String(data.message || '');
+        if (/salary verification token|expired/i.test(msg)) {
+          sessionStorage.removeItem('salary_unlocked');
+          clearSalaryVerifyToken();
+          onLock();
+          return;
+        }
+        setError(msg || 'Failed to load salary data.');
       }
     } catch {
       setError('Could not reach server. Please try again.');
@@ -360,7 +352,7 @@ const SalarySheetView = ({ onLock }) => {
             Export CSV
           </button>
           <button
-            onClick={() => { sessionStorage.removeItem('salary_unlocked'); onLock(); }}
+            onClick={() => { sessionStorage.removeItem('salary_unlocked'); clearSalaryVerifyToken(); onLock(); }}
             className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-semibold text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/20 hover:bg-red-100 dark:hover:bg-red-500/20 transition-colors"
           >
             <Lock className="w-4 h-4" />

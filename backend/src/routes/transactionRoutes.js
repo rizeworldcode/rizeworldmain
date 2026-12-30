@@ -7,11 +7,11 @@ const {
   deleteTransaction,
 } = require('../controllers/transactionController');
 
-const { protect } = require('../middleware/authMiddleware');
+const { protect, requirePermission } = require('../middleware/authMiddleware');
 
 const router = express.Router();
 
-router.use(protect);
+router.use(protect, requirePermission('wallet'));
 
 router.route('/')
   .post(createTransaction)

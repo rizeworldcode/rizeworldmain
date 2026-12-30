@@ -1,9 +1,56 @@
-const jwt = require("jsonwebtoken");
+const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
-const nodemailer = require("nodemailer");
+const axios = require("axios");
 const admin_model = require("../models/adminModel");
+const cache = require("../utils/cache");
+const socketUtil = require("../../socket");
+const {
+    signAuthToken,
+    signPasswordResetToken,
+    verifyPasswordResetToken,
+    hashToken,
+    timingSafeCompare,
+} = require("../utils/jwtConfig");
 
-const axios = require("axios"); // already in most projects
+const ALLOWED_SUBADMIN_PERMISSIONS = new Set([
+    "dashboard",
+    "todayWork",
+    "staffDetail",
+    "addStaff",
+    "removedEmployees",
+    "hiring",
+    "clients",
+    "companyLeads",
+    "wallet",
+    "costs",
+    "salesTracking",
+    "salesPhotos",
+    "visitingCards",
+    "salarySheet",
+]);
+
+function isCallerSuperAdmin(req) {
+    return req?.role === "admin" && req?.adminRole === "superadmin" && req?.user?.isActive !== false;
+}
+
+function validateSubAdminPermissions(permissions) {
+    if (!Array.isArray(permissions)) {
+        return { valid: false, message: "Permissions must be an array" };
+    }
+    const cleaned = [];
+    for (const perm of permissions) {
+        if (typeof perm !== "string" || !ALLOWED_SUBADMIN_PERMISSIONS.has(perm)) {
+            return {
+                valid: false,
+                message: `Invalid or unauthorized permission key: ${String(perm)}`,
+            };
+        }
+        if (!cleaned.includes(perm)) {
+            cleaned.push(perm);
+        }
+    }
+    return { valid: true, permissions: cleaned };
+}
 
 const sendOTP = async (email, otp) => {
     const response = await axios.post(
@@ -28,7 +75,6 @@ Thank you, RizeWorld Team`,
     return response.data;
 };
 
-
 exports.admin_login = async (req, res) => {
     try {
         const { frontend_password, frontend_email } = req.body;
@@ -36,18 +82,18 @@ exports.admin_login = async (req, res) => {
         if (!frontend_email || !frontend_password) {
             return {
                 success: false,
+                statusCode: 400,
                 message: "Email and password are required",
             };
         }
 
-        const normalizedEmail = frontend_email.toLowerCase().trim();
-
-        // First check if admin exists in DB
-        let existingAdmin = await admin_model.findOne({ email: normalizedEmail });
+        const normalizedEmail = String(frontend_email).toLowerCase().trim();
+        const existingAdmin = await admin_model.findOne({ email: normalizedEmail });
 
         if (!existingAdmin) {
             return {
                 success: false,
+                statusCode: 401,
                 message: "Invalid email or password",
             };
         }
@@ -55,36 +101,36 @@ exports.admin_login = async (req, res) => {
         if (existingAdmin.isActive === false) {
             return {
                 success: false,
+                statusCode: 403,
                 message: "This account has been deactivated. Please contact the administrator.",
             };
         }
 
-        // Check password against DB
         const isPasswordValid = await bcrypt.compare(frontend_password, existingAdmin.password);
         if (!isPasswordValid) {
             return {
                 success: false,
+                statusCode: 401,
                 message: "Invalid email or password",
             };
         }
 
-        const token = jwt.sign({ id: existingAdmin._id, role: "admin" }, process.env.SECRET_KEY || "default_secret", { expiresIn: "30d" });
-        if (!token) {
-            return { success: false, message: "Token generation failed" };
-        }
-        // Set the token to cookies
+        const token = signAuthToken({ id: existingAdmin._id, role: "admin" }, "30d");
         res.cookie("token", token);
+
         const authKeyInsertion = await admin_model.findOneAndUpdate(
             { _id: existingAdmin._id },
-            { auth_key: token },
+            { auth_key: `session:${hashToken(token)}` },
             { new: true }
         );
 
         if (!authKeyInsertion) {
-            return { success: false, message: "Token updation failed" };
+            return { success: false, statusCode: 500, message: "Session update failed" };
         }
 
-        const isSuperAdmin = existingAdmin.role === 'superadmin' || (!existingAdmin.role && (!existingAdmin.permissions || existingAdmin.permissions.length === 0));
+        const isSuperAdmin =
+            existingAdmin.role === "superadmin" ||
+            (!existingAdmin.role && (!existingAdmin.permissions || existingAdmin.permissions.length === 0));
 
         return {
             message: "User logged in successfully",
@@ -95,190 +141,260 @@ exports.admin_login = async (req, res) => {
                 id: existingAdmin._id,
                 _id: existingAdmin._id,
                 email: existingAdmin.email,
-                name: existingAdmin.name || 'Admin User',
-                role: isSuperAdmin ? 'superadmin' : 'subadmin',
-                permissions: isSuperAdmin ? ['all'] : (existingAdmin.permissions || [])
-            }
+                name: existingAdmin.name || "Admin User",
+                role: isSuperAdmin ? "superadmin" : "subadmin",
+                permissions: isSuperAdmin ? ["all"] : (existingAdmin.permissions || []),
+            },
         };
     } catch (error) {
-        console.log(error);
+        console.error("admin_login error:", error.message);
         return {
-            message: error.message || "Internal server error",
+            message: "Authentication failed",
             success: false,
+            statusCode: 500,
         };
     }
 };
 
 exports.sendOtpTOadmin = async (req, res) => {
-    const { email } = req.body;
+    const rawEmail = req.body?.email;
+    if (!rawEmail || typeof rawEmail !== "string") {
+        return {
+            message: "Email is required",
+            success: false,
+            statusCode: 400,
+        };
+    }
+
+    const email = rawEmail.toLowerCase().trim();
+    const genericSuccess = {
+        message: "If an active admin account exists with this email, a verification code has been sent.",
+        success: true,
+    };
 
     try {
-        const AdminData = await admin_model.findOne({ email: email });
-
-        if (!AdminData) {
-            return {
-                message: "Admin not found with this email",
-                success: false,
-            };
+        const adminData = await admin_model.findOne({ email });
+        if (!adminData || adminData.isActive === false) {
+            return genericSuccess;
         }
 
-        const otp = Math.floor(1000 + Math.random() * 9000).toString();
-        const otpExpiry = Date.now() + 3600000; // 1 hour
+        // Generate 4-digit cryptographic OTP compatible with UI input (maxLength=4) and store SHA-256 hash
+        const otp = crypto.randomInt(1000, 10000).toString();
+        const otpHash = hashToken(otp);
+        const otpExpiry = Date.now() + 10 * 60 * 1000; // 10 minutes
 
-        // Update admin with OTP
-        const update_admin = await admin_model.findOneAndUpdate({ email: email },
+        await admin_model.findOneAndUpdate(
+            { _id: adminData._id },
             {
                 $set: {
-                    otp: otp,
-                    otpExpiry: otpExpiry
-                }
+                    otp: otpHash,
+                    otpExpiry: otpExpiry,
+                },
             },
             { new: true }
         );
 
-        if (!update_admin) {
+        const otpSend = await sendOTP(email, otp);
+        if (!otpSend) {
             return {
-                message: "admin not found",
+                message: "Failed to send verification code",
                 success: false,
+                statusCode: 500,
             };
         }
 
-        const otp_send = await sendOTP(email, otp);
-        if (!otp_send) {
-            return {
-                message: "otp send faild",
-                success: false,
-            };
-        }
-
-        return {
-            message: "OTP send successfully",
-            success: true,
-        };
+        return genericSuccess;
     } catch (error) {
-        console.log(error);
+        console.error("sendOtpTOadmin error:", error.message);
         return {
-            message: error,
+            message: "Failed to send verification code",
             success: false,
+            statusCode: 500,
         };
     }
 };
 
 exports.verifyOtp = async (req, res) => {
-    const { email, otp } = req.body;
-    console.log(typeof otp);
+    const rawEmail = req.body?.email;
+    const rawOtp = req.body?.otp;
+
     try {
-        const user = await admin_model.findOne({ email });
-        if (!user) {
-            return {
-                message: "Invalid email",
-                success: false,
-            };
-        }
-        console.log(typeof user.otp);
-        if (user.otp !== otp || otp == undefined || user.otpExpiry < Date.now()) {
+        if (!rawEmail || !rawOtp) {
             return {
                 message: "Invalid or expired OTP",
                 success: false,
+                statusCode: 400,
             };
         }
 
-        const token = jwt.sign({ id: user._id, role: "admin" }, process.env.SECRET_KEY);
-        if (!token) {
+        const email = String(rawEmail).toLowerCase().trim();
+        const otpInput = String(rawOtp).trim();
+
+        const user = await admin_model.findOne({ email });
+        if (!user || user.isActive === false || !user.otp || !user.otpExpiry) {
             return {
-                message: "Token generation failed",
+                message: "Invalid or expired OTP",
                 success: false,
+                statusCode: 401,
             };
         }
-        res.cookie("token", token);
-        const update_admin = await admin_model.findOneAndUpdate({ email: email },
+
+        if (user.otpExpiry < Date.now()) {
+            // Clear expired OTP
+            await admin_model.updateOne({ _id: user._id }, { $unset: { otp: "", otpExpiry: "" } });
+            return {
+                message: "Invalid or expired OTP",
+                success: false,
+                statusCode: 401,
+            };
+        }
+
+        const expectedHash = hashToken(otpInput);
+        if (!timingSafeCompare(expectedHash, String(user.otp))) {
+            return {
+                message: "Invalid or expired OTP",
+                success: false,
+                statusCode: 401,
+            };
+        }
+
+        // Single-use OTP: invalidate OTP immediately and issue a dedicated short-lived reset token
+        const resetJti = crypto.randomBytes(24).toString("hex");
+        const resetToken = signPasswordResetToken(
+            { id: user._id, email: user.email, jti: resetJti },
+            "10m"
+        );
+
+        await admin_model.findOneAndUpdate(
+            { _id: user._id },
             {
-                $set: {
-                    auth_key: token,
-                }
+                $set: { auth_key: `reset:${hashToken(resetJti)}` },
+                $unset: { otp: "", otpExpiry: "" },
             },
             { new: true }
         );
 
-        if (!update_admin) {
-            return {
-                message: "password updation failed",
-                success: false,
-            };
-        }
         return {
-            token,
+            resetToken,
+            token: resetToken,
             message: "OTP verified successfully",
             success: true,
         };
     } catch (error) {
-        console.log(error);
+        console.error("verifyOtp error:", error.message);
         return {
-            message: error.message || "An error occurred",
+            message: "OTP verification failed",
             success: false,
+            statusCode: 500,
         };
     }
 };
 
 exports.admin_forgatePassword = async (req, res) => {
-    const { newPassword, email } = req.body;
-    console.log(newPassword, email);
+    const { newPassword, email } = req.body || {};
+    const authHeader = req.headers?.authorization;
+    const headerToken =
+        authHeader && authHeader.startsWith("Bearer ") ? authHeader.split(" ")[1] : null;
+    const resetToken = req.body?.resetToken || headerToken;
 
     try {
-        if (!newPassword || !email) {
+        if (!newPassword || typeof newPassword !== "string" || newPassword.trim().length < 6) {
             return {
-                message: "email or password not define",
-                success: false
-            }
+                message: "New password must be at least 6 characters long",
+                success: false,
+                statusCode: 400,
+            };
         }
-        const existingAdmin = await admin_model.findOne({ email }).select('+auth_key');
-        if (!existingAdmin) {
+
+        if (!resetToken || typeof resetToken !== "string") {
+            return {
+                message: "Valid password reset token is required",
+                success: false,
+                statusCode: 401,
+            };
+        }
+
+        let decoded;
+        try {
+            decoded = verifyPasswordResetToken(resetToken);
+        } catch (err) {
+            return {
+                message: "Invalid or expired password reset token",
+                success: false,
+                statusCode: 401,
+            };
+        }
+
+        const existingAdmin = await admin_model.findById(decoded.id).select("+auth_key");
+        if (!existingAdmin || existingAdmin.isActive === false) {
             return {
                 success: false,
-                message: "Admin not found",
+                statusCode: 401,
+                message: "Invalid or expired password reset token",
             };
         }
-        console.log(existingAdmin.auth_key);
 
-        if (existingAdmin.auth_key) {
-            const hashedPassword = await bcrypt.hash(newPassword, 10);
-            const now = new Date();
-            existingAdmin.password = hashedPassword;
-            existingAdmin.passwordChangedAt = now;
-            existingAdmin.updated_at = now;
-            await existingAdmin.save();
-
-            // Clear cache & emit force logout
-            const cache = require("../utils/cache");
-            if (cache && cache.del) {
-                cache.del(`auth:user:${existingAdmin._id}`);
-            }
-
-            try {
-                const socketUtil = require("../../socket");
-                const io = socketUtil.getIO();
-                io.emit("ADMIN_FORCE_LOGOUT", {
-                    adminId: existingAdmin._id.toString(),
-                    reason: "Password was reset. Please log in again."
-                });
-            } catch (sErr) {
-                // socket not initialized or error
-            }
-
+        // Bind reset token strictly to the matching admin email
+        if (email && String(email).toLowerCase().trim() !== existingAdmin.email.toLowerCase()) {
             return {
-                success: true,
-                message: "Password updated successfully",
+                success: false,
+                statusCode: 403,
+                message: "Reset token does not match this account",
             };
         }
-        return {
-            success: false,
-            message: "try again",
-        };
+        if (String(decoded.email).toLowerCase() !== existingAdmin.email.toLowerCase()) {
+            return {
+                success: false,
+                statusCode: 403,
+                message: "Reset token does not match this account",
+            };
+        }
 
+        // Require stored single-use reset JTI hash (never accept a login session auth_key)
+        const expectedAuthKey = `reset:${hashToken(decoded.jti)}`;
+        if (
+            !existingAdmin.auth_key ||
+            !String(existingAdmin.auth_key).startsWith("reset:") ||
+            !timingSafeCompare(expectedAuthKey, String(existingAdmin.auth_key))
+        ) {
+            return {
+                success: false,
+                statusCode: 401,
+                message: "Password reset token has already been used or is invalid",
+            };
+        }
+
+        const hashedPassword = await bcrypt.hash(newPassword.trim(), 10);
+        const now = new Date();
+        existingAdmin.password = hashedPassword;
+        existingAdmin.passwordChangedAt = now;
+        existingAdmin.updated_at = now;
+        existingAdmin.auth_key = null;
+        existingAdmin.otp = undefined;
+        existingAdmin.otpExpiry = undefined;
+        await existingAdmin.save();
+
+        cache.del(`auth:user:${existingAdmin._id}`);
+
+        try {
+            const io = socketUtil.getIO();
+            io.emit("ADMIN_FORCE_LOGOUT", {
+                adminId: existingAdmin._id.toString(),
+                reason: "Password was reset. Please log in again.",
+            });
+        } catch (_) {
+            // Socket may not be initialized in unit test environments
+        }
+
+        return {
+            success: true,
+            message: "Password updated successfully",
+        };
     } catch (error) {
-        console.log(error);
+        console.error("admin_forgatePassword error:", error.message);
         return {
             success: false,
+            statusCode: 500,
             message: "Internal server error",
         };
     }
@@ -289,37 +405,46 @@ exports.changeAdminPassword = async (req, res) => {
         const { currentPassword, newPassword } = req.body;
         const adminId = req.user?._id || req.user?.id;
 
-        if (!adminId) {
+        if (!adminId || req.role !== "admin") {
             return {
                 success: false,
-                message: "Unauthorized request"
+                statusCode: 401,
+                message: "Unauthorized request",
             };
         }
 
-        if (!newPassword || newPassword.trim().length < 6) {
+        if (!newPassword || typeof newPassword !== "string" || newPassword.trim().length < 6) {
             return {
                 success: false,
-                message: "New password must be at least 6 characters long"
+                statusCode: 400,
+                message: "New password must be at least 6 characters long",
             };
         }
 
         const admin = await admin_model.findById(adminId);
-        if (!admin) {
+        if (!admin || admin.isActive === false) {
             return {
                 success: false,
-                message: "Admin account not found"
+                statusCode: 404,
+                message: "Admin account not found",
             };
         }
 
-        // Verify current password if provided
-        if (currentPassword) {
-            const isMatch = await bcrypt.compare(currentPassword, admin.password);
-            if (!isMatch) {
-                return {
-                    success: false,
-                    message: "Current password is incorrect"
-                };
-            }
+        if (!currentPassword) {
+            return {
+                success: false,
+                statusCode: 400,
+                message: "Current password is required",
+            };
+        }
+
+        const isMatch = await bcrypt.compare(currentPassword, admin.password);
+        if (!isMatch) {
+            return {
+                success: false,
+                statusCode: 401,
+                message: "Current password is incorrect",
+            };
         }
 
         const hashedPassword = await bcrypt.hash(newPassword.trim(), 10);
@@ -328,76 +453,65 @@ exports.changeAdminPassword = async (req, res) => {
         admin.passwordChangedAt = now;
         admin.updated_at = now;
 
-        // Issue a fresh new token for this active session
-        const newToken = jwt.sign(
-            { id: admin._id, role: "admin", iat: Math.floor(now.getTime() / 1000) },
-            process.env.SECRET_KEY || "default_secret",
-            { expiresIn: "30d" }
+        const newToken = signAuthToken(
+            { id: admin._id, role: "admin" },
+            "30d"
         );
 
-        admin.auth_key = newToken;
+        admin.auth_key = `session:${hashToken(newToken)}`;
         await admin.save();
 
-        // Clear user cache so new password timestamp takes effect immediately
-        const cache = require("../utils/cache");
-        if (cache && cache.del) {
-            cache.del(`auth:user:${admin._id}`);
-        }
+        cache.del(`auth:user:${admin._id}`);
 
-        // Emit real-time force logout to all other connected tabs / devices
         try {
-            const socketUtil = require("../../socket");
             const io = socketUtil.getIO();
             io.emit("ADMIN_FORCE_LOGOUT", {
                 adminId: admin._id.toString(),
-                reason: "Password was changed by administrator. All other active sessions have been logged out."
+                reason: "Password was changed by administrator. All other active sessions have been logged out.",
             });
-        } catch (sErr) {
-            // Ignore socket emit error
-        }
+        } catch (_) {}
 
         return {
             success: true,
             message: "Password updated successfully. All other devices have been logged out.",
-            token: newToken
+            token: newToken,
         };
     } catch (error) {
-        console.error("changeAdminPassword error:", error);
+        console.error("changeAdminPassword error:", error.message);
         return {
             success: false,
-            message: error.message || "Failed to update password"
+            statusCode: 500,
+            message: "Failed to update password",
         };
     }
 };
 
 exports.admin_logout = async (req, res) => {
     try {
-
         if (!req.user) {
             return {
                 success: false,
+                statusCode: 401,
                 message: "Unauthorized",
             };
         }
-        // Remove auth_key from the admin record so the token can't be reused
         try {
-            // prefer unsetting the field, but setting to null is also acceptable
             await admin_model.findByIdAndUpdate(req.user._id, { $unset: { auth_key: "" } });
+            cache.del(`auth:user:${req.user._id}`);
         } catch (dbErr) {
-            console.log('Failed to remove auth_key on logout:', dbErr);
-            // don't block logout response if DB update fails
+            console.error("Failed to remove auth_key on logout:", dbErr.message);
         }
 
-        // Invalidate the token (token blacklist can be implemented here if needed)
         res.clearCookie("token");
         return {
             success: true,
             message: "Logged out successfully",
         };
     } catch (error) {
-        console.log(error);
+        console.error("admin_logout error:", error.message);
         return {
             success: false,
+            statusCode: 500,
             message: "Internal server error",
         };
     }
@@ -405,47 +519,88 @@ exports.admin_logout = async (req, res) => {
 
 exports.getAllSubAdmins = async (req, res) => {
     try {
-        const admins = await admin_model.find({}, '-password -otp -otpExpiry -auth_key').sort({ created_at: -1 });
+        if (!isCallerSuperAdmin(req)) {
+            return {
+                success: false,
+                statusCode: 403,
+                message: "Access denied: Super Admin privileges required",
+            };
+        }
+        const admins = await admin_model
+            .find({}, "-password -otp -otpExpiry -auth_key")
+            .sort({ created_at: -1 });
         return {
             success: true,
-            data: admins
+            data: admins,
         };
     } catch (error) {
         return {
             success: false,
-            message: error.message || "Failed to fetch admin users"
+            statusCode: 500,
+            message: error.message || "Failed to fetch admin users",
         };
     }
 };
 
 exports.createSubAdmin = async (req, res) => {
     try {
-        const { email, password, name, permissions } = req.body;
-        if (!email || !password) {
+        if (!isCallerSuperAdmin(req)) {
             return {
                 success: false,
-                message: "Email and password are required"
+                statusCode: 403,
+                message: "Access denied: Super Admin privileges required",
             };
         }
 
-        const normalizedEmail = email.toLowerCase().trim();
+        const { email, password, name, permissions, role } = req.body || {};
+        if (role !== undefined && role !== "subadmin") {
+            return {
+                success: false,
+                statusCode: 403,
+                message: "Cannot create superadmin accounts via this endpoint",
+            };
+        }
+
+        if (!email || !password || typeof password !== "string" || password.trim().length < 6) {
+            return {
+                success: false,
+                statusCode: 400,
+                message: "Valid email and password (minimum 6 characters) are required",
+            };
+        }
+
+        let validatedPermissions = [];
+        if (permissions !== undefined) {
+            const permCheck = validateSubAdminPermissions(permissions);
+            if (!permCheck.valid) {
+                return {
+                    success: false,
+                    statusCode: 400,
+                    message: permCheck.message,
+                };
+            }
+            validatedPermissions = permCheck.permissions;
+        }
+
+        const normalizedEmail = String(email).toLowerCase().trim();
         const existing = await admin_model.findOne({ email: normalizedEmail });
         if (existing) {
             return {
                 success: false,
-                message: "An admin account with this email already exists"
+                statusCode: 400,
+                message: "An admin account with this email already exists",
             };
         }
 
-        const hashedPassword = await bcrypt.hash(password, 10);
+        const hashedPassword = await bcrypt.hash(password.trim(), 10);
         const newAdmin = new admin_model({
             email: normalizedEmail,
             password: hashedPassword,
-            name: name ? name.trim() : 'Admin User',
-            role: 'subadmin',
-            permissions: Array.isArray(permissions) ? permissions : [],
+            name: name ? String(name).trim() : "Admin User",
+            role: "subadmin",
+            permissions: validatedPermissions,
             isActive: true,
-            passwordChangedAt: new Date()
+            passwordChangedAt: new Date(),
         });
 
         await newAdmin.save();
@@ -460,47 +615,111 @@ exports.createSubAdmin = async (req, res) => {
                 role: newAdmin.role,
                 permissions: newAdmin.permissions,
                 isActive: newAdmin.isActive,
-                created_at: newAdmin.created_at
-            }
+                created_at: newAdmin.created_at,
+            },
         };
     } catch (error) {
         return {
             success: false,
-            message: error.message || "Failed to create sub-admin"
+            statusCode: 500,
+            message: error.message || "Failed to create sub-admin",
         };
     }
 };
 
 exports.updateSubAdmin = async (req, res) => {
     try {
+        if (!isCallerSuperAdmin(req)) {
+            return {
+                success: false,
+                statusCode: 403,
+                message: "Access denied: Super Admin privileges required",
+            };
+        }
+
         const { id } = req.params;
-        const { name, email, password, permissions, isActive } = req.body;
+        const { name, email, password, permissions, isActive, role } = req.body || {};
+
+        if (role !== undefined) {
+            return {
+                success: false,
+                statusCode: 403,
+                message: "Administrator role modification is not allowed",
+            };
+        }
 
         const targetAdmin = await admin_model.findById(id);
         if (!targetAdmin) {
             return {
                 success: false,
-                message: "Admin account not found"
+                statusCode: 404,
+                message: "Admin account not found",
             };
         }
 
-        if (name !== undefined) targetAdmin.name = name.trim();
+        const isTargetSuperAdmin =
+            targetAdmin.role === "superadmin" ||
+            (!targetAdmin.role && (!targetAdmin.permissions || targetAdmin.permissions.length === 0));
+
+        if (isTargetSuperAdmin && isActive === false) {
+            const activeSuperAdmins = await admin_model.countDocuments({
+                role: "superadmin",
+                isActive: { $ne: false },
+            });
+            if (activeSuperAdmins <= 1) {
+                return {
+                    success: false,
+                    statusCode: 403,
+                    message: "Cannot deactivate the final active Super Admin account",
+                };
+            }
+        }
+
+        if (isTargetSuperAdmin && permissions !== undefined) {
+            return {
+                success: false,
+                statusCode: 403,
+                message: "Cannot restrict or alter Super Admin permissions via sub-admin manager",
+            };
+        }
+
+        if (name !== undefined) targetAdmin.name = String(name).trim();
         if (email !== undefined) {
-            const normalizedEmail = email.toLowerCase().trim();
+            const normalizedEmail = String(email).toLowerCase().trim();
             const existing = await admin_model.findOne({ email: normalizedEmail, _id: { $ne: id } });
             if (existing) {
                 return {
                     success: false,
-                    message: "Another admin account is already using this email"
+                    statusCode: 400,
+                    message: "Another admin account is already using this email",
                 };
             }
             targetAdmin.email = normalizedEmail;
         }
-        if (permissions !== undefined) targetAdmin.permissions = Array.isArray(permissions) ? permissions : [];
+
+        if (permissions !== undefined) {
+            const permCheck = validateSubAdminPermissions(permissions);
+            if (!permCheck.valid) {
+                return {
+                    success: false,
+                    statusCode: 400,
+                    message: permCheck.message,
+                };
+            }
+            targetAdmin.permissions = permCheck.permissions;
+        }
+
         if (isActive !== undefined) targetAdmin.isActive = !!isActive;
 
         let passwordChanged = false;
-        if (password && typeof password === 'string' && password.trim().length > 0) {
+        if (password && typeof password === "string" && password.trim().length > 0) {
+            if (password.trim().length < 6) {
+                return {
+                    success: false,
+                    statusCode: 400,
+                    message: "Password must be at least 6 characters long",
+                };
+            }
             targetAdmin.password = await bcrypt.hash(password.trim(), 10);
             targetAdmin.passwordChangedAt = new Date();
             passwordChanged = true;
@@ -509,25 +728,20 @@ exports.updateSubAdmin = async (req, res) => {
         targetAdmin.updated_at = new Date();
         await targetAdmin.save();
 
-        // Clear cache and emit logout if password changed or account deactivated
-        if (passwordChanged || isActive === false) {
-            const cache = require("../utils/cache");
-            if (cache && cache.del) {
-                cache.del(`auth:user:${targetAdmin._id}`);
-            }
+        // Always clear user cache on permission, status, or password changes
+        cache.del(`auth:user:${targetAdmin._id}`);
 
+        if (passwordChanged || isActive === false) {
             try {
-                const socketUtil = require("../../socket");
                 const io = socketUtil.getIO();
                 io.emit("ADMIN_FORCE_LOGOUT", {
                     adminId: targetAdmin._id.toString(),
-                    reason: isActive === false
-                        ? "Account has been deactivated by Super Admin."
-                        : "Your password was updated by the Super Admin. Please log in again."
+                    reason:
+                        isActive === false
+                            ? "Account has been deactivated by Super Admin."
+                            : "Your password was updated by the Super Admin. Please log in again.",
                 });
-            } catch (sErr) {
-                // socket not initialized
-            }
+            } catch (_) {}
         }
 
         return {
@@ -540,62 +754,81 @@ exports.updateSubAdmin = async (req, res) => {
                 role: targetAdmin.role,
                 permissions: targetAdmin.permissions,
                 isActive: targetAdmin.isActive,
-                updated_at: targetAdmin.updated_at
-            }
+                updated_at: targetAdmin.updated_at,
+            },
         };
     } catch (error) {
         return {
             success: false,
-            message: error.message || "Failed to update sub-admin"
+            statusCode: 500,
+            message: error.message || "Failed to update sub-admin",
         };
     }
 };
 
 exports.deleteSubAdmin = async (req, res) => {
     try {
+        if (!isCallerSuperAdmin(req)) {
+            return {
+                success: false,
+                statusCode: 403,
+                message: "Access denied: Super Admin privileges required",
+            };
+        }
+
         const { id } = req.params;
         const targetAdmin = await admin_model.findById(id);
         if (!targetAdmin) {
             return {
                 success: false,
-                message: "Admin account not found"
+                statusCode: 404,
+                message: "Admin account not found",
             };
         }
 
-        if (targetAdmin.role === 'superadmin') {
+        const isTargetSuperAdmin =
+            targetAdmin.role === "superadmin" ||
+            (!targetAdmin.role && (!targetAdmin.permissions || targetAdmin.permissions.length === 0));
+
+        if (isTargetSuperAdmin) {
             return {
                 success: false,
-                message: "Cannot delete the Super Admin account"
+                statusCode: 403,
+                message: "Cannot delete a Super Admin account",
             };
         }
 
-        // Invalidate cache and emit logout
-        const cache = require("../utils/cache");
-        if (cache && cache.del) {
-            cache.del(`auth:user:${id}`);
+        if (String(targetAdmin._id) === String(req.user?._id)) {
+            return {
+                success: false,
+                statusCode: 403,
+                message: "Cannot delete your own active account",
+            };
         }
 
+        cache.del(`auth:user:${id}`);
+
         try {
-            const socketUtil = require("../../socket");
             const io = socketUtil.getIO();
             io.emit("ADMIN_FORCE_LOGOUT", {
                 adminId: id.toString(),
-                reason: "Account has been deleted by Super Admin."
+                reason: "Account has been deleted by Super Admin.",
             });
-        } catch (sErr) {
-            // socket error
-        }
+        } catch (_) {}
 
         await admin_model.findByIdAndDelete(id);
 
         return {
             success: true,
-            message: "Admin account removed successfully"
+            message: "Admin account removed successfully",
         };
     } catch (error) {
         return {
             success: false,
-            message: error.message || "Failed to remove admin account"
+            statusCode: 500,
+            message: error.message || "Failed to remove admin account",
         };
     }
 };
+
+exports.ALLOWED_SUBADMIN_PERMISSIONS = ALLOWED_SUBADMIN_PERMISSIONS;

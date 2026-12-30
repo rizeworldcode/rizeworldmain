@@ -9,10 +9,10 @@ const {
   updateLead,
   deleteLead
 } = require('../controllers/companyLeadController');
-const { protect } = require('../middleware/authMiddleware');
+const { protect, requirePermission } = require('../middleware/authMiddleware');
 
-// Protect all CRM leads endpoints
-router.use(protect);
+// Protect all CRM leads endpoints with authentication & companyLeads permission
+router.use(protect, requirePermission('companyLeads'));
 
 router.get('/next-id', getNextUnicId);
 router.get('/reminders', getLeadReminders);

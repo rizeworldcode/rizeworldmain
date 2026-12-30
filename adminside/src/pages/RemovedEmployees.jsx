@@ -18,7 +18,7 @@ import {
   Landmark,
   Calculator
 } from 'lucide-react';
-import { BASE_URL, getRemovedStaff, rejoinStaff } from '../api';
+import { BASE_URL, getRemovedStaff, rejoinStaff, clearStaffSalary, revertStaffSalary } from '../api';
 
 const REMOVED_STAFF_API = `${BASE_URL}/staff/removed`;
 const CALCULATION_START_DATE = new Date('2026-07-01T00:00:00.000Z');
@@ -395,22 +395,17 @@ const RemovedEmployees = () => {
     const amount = Number(salaryPaymentDetails.customAmount);
 
     try {
-      const response = await fetch(`${BASE_URL}/staff/${selectedStaffForSalary._id}/clear-salary`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          month: selectedSalaryMonth,
-          baseSalary: selectedStaffForSalary.monthlySalary,
-          payoutSalary: amount,
-          totalLeaves: 0,
-          totalHalfDays: 0,
-          casualLeaveUsed: 0,
-          mode: salaryPaymentDetails.mode,
-          method: salaryPaymentDetails.mode === 'cash' ? 'cash' : salaryPaymentDetails.method,
-          utrNumber: salaryPaymentDetails.utrNumber
-        })
+      const result = await clearStaffSalary(selectedStaffForSalary._id, {
+        month: selectedSalaryMonth,
+        baseSalary: selectedStaffForSalary.monthlySalary,
+        payoutSalary: amount,
+        totalLeaves: 0,
+        totalHalfDays: 0,
+        casualLeaveUsed: 0,
+        mode: salaryPaymentDetails.mode,
+        method: salaryPaymentDetails.mode === 'cash' ? 'cash' : salaryPaymentDetails.method,
+        utrNumber: salaryPaymentDetails.utrNumber
       });
-      const result = await response.json();
       if (result.success) {
         if (result.data) {
           setRemovedStaff(prev => prev.map(m => m._id === selectedStaffForSalary._id ? result.data : m));
@@ -439,12 +434,7 @@ const RemovedEmployees = () => {
     }
 
     try {
-      const response = await fetch(`${BASE_URL}/staff/${member._id}/revert-salary`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ month: targetMonth })
-      });
-      const result = await response.json();
+      const result = await revertStaffSalary(member._id, targetMonth);
       if (result.success) {
         if (result.data) {
           setRemovedStaff(prev => prev.map(m => m._id === member._id ? result.data : m));

@@ -134,6 +134,7 @@ const AdminLogin = ({ onLogin }) => {
   // Forgot Password States
   const [forgotStep, setForgotStep] = useState('login'); // 'login', 'sendOtp', 'verifyOtp', 'resetPassword'
   const [otp, setOtp] = useState('');
+  const [resetToken, setResetToken] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
@@ -202,6 +203,7 @@ const AdminLogin = ({ onLogin }) => {
     try {
       const result = await verifyOtp(formData.email, otp);
       if (result.success) {
+        setResetToken(result.resetToken || result.token || '');
         setSuccess('OTP verified successfully. Set your new password.');
         setForgotStep('resetPassword');
       } else {
@@ -225,13 +227,14 @@ const AdminLogin = ({ onLogin }) => {
     setError('');
     setSuccess('');
     try {
-      const result = await adminForgotPassword(formData.email, newPassword);
+      const result = await adminForgotPassword(formData.email, newPassword, resetToken);
       if (result.success) {
         setSuccess('Password updated successfully. Please login with your new password.');
         setForgotStep('login');
         setNewPassword('');
         setConfirmPassword('');
         setOtp('');
+        setResetToken('');
       } else {
         setError(result.message || 'Password update failed.');
       }
