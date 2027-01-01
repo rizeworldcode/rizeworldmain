@@ -87,7 +87,7 @@ function App() {
   const isNotFound = location.pathname !== '/' && !validRoutePrefixes.some(prefix => location.pathname.startsWith(prefix));
 
   return (
-    <div className="min-h-screen bg-rize-bg flex flex-col relative z-0 overflow-x-hidden">
+    <div className="min-h-screen bg-rize-bg flex flex-col relative z-0 overflow-x-clip">
       {!isNotFound && <ScrollToTop />}
       {!isNotFound && (
         <Suspense fallback={null}>
