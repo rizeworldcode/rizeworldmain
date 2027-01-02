@@ -71,6 +71,8 @@ const WalletView = ({ onLock }) => {
     }
   }, [searchParams]);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [addError, setAddError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [newTransaction, setNewTransaction] = useState({
     source: 'client_payment',
     name: '',
@@ -823,13 +825,16 @@ const WalletView = ({ onLock }) => {
 
   const handleAddTransaction = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    setAddError('');
     if (newTransaction.mode === 'online') {
       const utrVal = (newTransaction.utrNumber || '').trim();
       if (!utrVal || utrVal.length < 12 || utrVal.length > 16) {
-        alert('Error: UTR number must be between 12 and 16 characters.');
+        setAddError('UTR number must be between 12 and 16 characters.');
         return;
       }
     }
+    setIsSubmitting(true);
     try {
       const payload = {
         ...newTransaction,
@@ -841,8 +846,9 @@ const WalletView = ({ onLock }) => {
         delete payload.utrNumber;
       }
       const result = await addWalletTransaction(payload);
-      if (result.success) {
+      if (result && result.success) {
         setIsAddModalOpen(false);
+        setAddError('');
         setNewTransaction({
           source: 'client_payment',
           name: '',
@@ -854,9 +860,14 @@ const WalletView = ({ onLock }) => {
           description: '',
         });
         fetchTransactions();
+      } else {
+        setAddError(result?.message || 'Failed to add transaction. Please check your details (e.g. duplicate UTR).');
       }
     } catch (error) {
       console.error('Error adding transaction:', error);
+      setAddError(error?.message || 'Failed to add transaction. Please try again.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -1046,8 +1057,8 @@ const WalletView = ({ onLock }) => {
             </div>
           </div>
           
-          <div className="h-48 mt-6">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-48 mt-6 min-w-0">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
               <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                 <defs>
                   <linearGradient id={activeChartConfig.gradientId} x1="0" y1="0" x2="0" y2="1">
@@ -1893,6 +1904,11 @@ const WalletView = ({ onLock }) => {
               Add Transaction
             </h2>
             <form onSubmit={handleAddTransaction} className="flex-1 flex flex-col min-h-0">
+              {addError && (
+                <div className="mb-3 px-4 py-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold shrink-0">
+                  {addError}
+                </div>
+              )}
               <div className="space-y-4 overflow-y-auto pr-1 flex-1 mb-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
@@ -2028,21 +2044,24 @@ const WalletView = ({ onLock }) => {
               <div className="flex gap-3 pt-4 border-t border-gray-200 dark:border-white/10 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setIsAddModalOpen(false)}
+                  onClick={() => {
+                    setAddError('');
+                    setIsAddModalOpen(false);
+                  }}
                   className="flex-1 px-6 py-3 rounded-xl border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-300 font-semibold hover:bg-gray-50 dark:hover:bg-white/5 transition-colors"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={isUtrInvalid}
+                  disabled={isUtrInvalid || isSubmitting}
                   className={`flex-1 px-6 py-3 rounded-xl font-semibold shadow-lg transition-all ${
-                    isUtrInvalid
+                    isUtrInvalid || isSubmitting
                       ? 'bg-gray-300 dark:bg-white/10 text-gray-500 dark:text-gray-400 cursor-not-allowed shadow-none'
                       : 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-blue-500/20 hover:shadow-blue-500/30'
                   }`}
                 >
-                  Add Transaction
+                  {isSubmitting ? 'Adding...' : 'Add Transaction'}
                 </button>
               </div>
             </form>
